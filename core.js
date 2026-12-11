@@ -578,7 +578,7 @@
       i: { top: true, bottom: true },
       j: { top: true, bottom: false },
       l: { top: true, bottom: true },
-      r: { top: false, bottom: true },
+      r: { top: true, bottom: true },
       1: { top: false, bottom: true },
     },
     length: 0.72,    // full bars, share of the cell

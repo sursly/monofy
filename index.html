@@ -162,6 +162,8 @@
     color: var(--muted); text-align: center; padding: 70px 20px;
     border: 1px dashed var(--line); border-radius: var(--radius);
   }
+  .pane-tools { display: flex; gap: 6px 18px; flex-wrap: wrap; align-items: center; margin: 0 0 8px; font-size: 13px; }
+  .pane-tools label.inline { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; cursor: pointer; }
   .legend { display: flex; gap: 6px 16px; color: var(--muted); font-size: 12.5px; flex-wrap: wrap; align-items: center; margin: 0 0 8px; }
   .legend .key {
     display: inline-block; padding: 1px 8px; border-radius: 4px; font-weight: 600; margin-right: 4px;
@@ -232,9 +234,9 @@
       <div class="field" id="weight-field">
         <div class="head">
           <label for="weight">Restore stroke weight</label>
-          <span class="value" id="weight-value">60%</span>
+          <span class="value" id="weight-value">75%</span>
         </div>
-        <input type="range" id="weight" min="0" max="100" step="5" value="60">
+        <input type="range" id="weight" min="0" max="100" step="5" value="75">
         <p class="hint">Squeezing thins strokes. This gives each stroke back part of the thickness it lost: 0% is a plain squeeze, 100% matches the original stroke widths. Full weight makes letters like m look dark, because they fit more strokes into one cell.</p>
       </div>
       <div class="field" id="margin-field">
@@ -266,7 +268,7 @@
             <tr><td class="g">i</td><td><label><input type="checkbox" data-glyph="i" data-pos="top" checked> flag</label></td><td><label><input type="checkbox" data-glyph="i" data-pos="bottom" checked> bar</label></td></tr>
             <tr><td class="g">j</td><td><label><input type="checkbox" data-glyph="j" data-pos="top" checked> flag</label></td><td class="na">–</td></tr>
             <tr><td class="g">l</td><td><label><input type="checkbox" data-glyph="l" data-pos="top" checked> flag</label></td><td><label><input type="checkbox" data-glyph="l" data-pos="bottom" checked> bar</label></td></tr>
-            <tr><td class="g">r</td><td><label><input type="checkbox" data-glyph="r" data-pos="top"> flag</label></td><td><label><input type="checkbox" data-glyph="r" data-pos="bottom" checked> short bar</label></td></tr>
+            <tr><td class="g">r</td><td><label><input type="checkbox" data-glyph="r" data-pos="top" checked> flag</label></td><td><label><input type="checkbox" data-glyph="r" data-pos="bottom" checked> short bar</label></td></tr>
             <tr><td class="g">1</td><td class="na">–</td><td><label><input type="checkbox" data-glyph="1" data-pos="bottom" checked> bar</label></td></tr>
           </tbody>
         </table>
@@ -326,8 +328,6 @@
       <div class="toolbar" style="margin-top: 10px">
         <label class="inline">Style <select id="style-select"></select></label>
         <label class="inline">Size <input type="range" id="size" min="16" max="160" value="56" style="width: 140px"></label>
-        <label class="inline" title="Show the cell boundaries in the monospaced preview"><input type="checkbox" id="grid" checked> Show cell grid</label>
-        <label class="inline" title="Tint cells whose glyph was squeezed or sticks out of its cell"><input type="checkbox" id="highlight" checked> Highlight problem glyphs</label>
       </div>
     </section>
 
@@ -340,6 +340,10 @@
       </section>
       <section class="pane">
         <h3>Monospaced <span id="mono-label"></span></h3>
+        <div class="pane-tools">
+          <label class="inline" title="Show the cell boundaries"><input type="checkbox" id="grid"> Show cell grid</label>
+          <label class="inline" title="Tint cells whose glyph was squeezed or sticks out of its cell"><input type="checkbox" id="highlight"> Highlight problem glyphs</label>
+        </div>
         <p class="legend" id="legend">
           <span><span class="key squeezed">Squeezed</span>narrowed to fit its cell</span>
           <span><span class="key overflow">Overflows</span>sticks out into the next cell</span>
