@@ -118,26 +118,27 @@
     };
   }
 
-  /** Default cell: the fonts' average glyph width. */
-  function defaultCellPct() {
-    const avgs = avgPcts();
-    if (!avgs.length) return state.cellPct;
-    return Math.round((avgs.reduce((a, b) => a + b, 0) / avgs.length) * 2) / 2;
+  /** Narrowest cell (% of em) where a font's n fits without squeezing, at the current margin. */
+  function nFitFor(entry) {
+    const g = entry.font.charToGlyph('n');
+    const bb = g && g.index ? M.bboxOf(g.path.commands) : null;
+    if (!bb) return 0;
+    const room = 1 - Number($('margin').value) / 100;
+    return Math.ceil(((bb.xMax - bb.xMin) / entry.unitsPerEm / room) * 200) / 2;
   }
 
   /**
-   * Narrowest cell where n fits without squeezing, in the style shown. Condensed fonts often
-   * have an n wider than their average glyph, and squeezing the most common letters shows.
+   * Default cell: the fonts' average glyph width, or wider if n would be squeezed in any weight.
+   * Condensed fonts (Imbue) have an n wider than their average glyph, and squeezing the most
+   * common lowercase letters makes text dark and crowded. Wide fonts (Arimo) are unaffected.
    */
-  function nFitPct() {
+  function defaultCellPct() {
     const fonts = usableFonts();
-    const f = fonts[state.styleIndex] || fonts[0];
-    if (!f) return null;
-    const g = f.entry.font.charToGlyph('n');
-    const bb = g && g.index ? M.bboxOf(g.path.commands) : null;
-    if (!bb) return null;
-    const room = 1 - Number($('margin').value) / 100;
-    return Math.ceil(((bb.xMax - bb.xMin) / f.entry.unitsPerEm / room) * 200) / 2;
+    if (!fonts.length) return state.cellPct;
+    const avgs = avgPcts();
+    const avg = Math.round((avgs.reduce((a, b) => a + b, 0) / avgs.length) * 2) / 2;
+    const nFit = $('squeeze').checked ? Math.max(...fonts.map((f) => nFitFor(f.entry))) : 0;
+    return Math.max(avg, nFit);
   }
 
   /** "<Family> Mono", using the family most of the usable files belong to. */
@@ -268,9 +269,12 @@
     $('cell-value').textContent = `${fmtPct(state.cellPct)}${units ? ` · ${units}` : ''}`;
     if (fonts.length) {
       const avg = defaultCellPct();
-      const nFit = nFitPct();
-      $('cell-hint').textContent = `Percent of the em. The average width of ${fonts.length > 1 ? 'these fonts' : 'this font'} is ${fmtPct(avg)}.`
-        + (nFit && $('squeeze').checked && state.cellPct < nFit ? ` Below ${fmtPct(nFit)}, n is squeezed too.` : '');
+      const avgs = avgPcts();
+      const mean = Math.round((avgs.reduce((a, b) => a + b, 0) / avgs.length) * 2) / 2;
+      const which = fonts.length > 1 ? 'these fonts' : 'this font';
+      $('cell-hint').textContent = avg > mean
+        ? `Percent of the em. The default, ${fmtPct(avg)}, is the narrowest cell where n fits without squeezing in every weight. The average width of ${which} is ${fmtPct(mean)}.`
+        : `Percent of the em. The default is the average width of ${which}, ${fmtPct(avg)}.`;
     }
     $('margin-value').textContent = `${$('margin').value}%`;
     $('margin-field').hidden = !$('squeeze').checked;
@@ -664,6 +668,9 @@
     });
     for (const id of ['squeeze', 'weight', 'margin', 'ligatures', 'bars-on', 'bar-length', 'bar-flag', 'bar-stub', 'bar-thickness']) {
       $(id).addEventListener('input', () => {
+        // The default cell depends on the margin and on squeezing (n must fit), so follow
+        // them until the user picks a width.
+        if ((id === 'margin' || id === 'squeeze') && !state.cellTouched) state.cellPct = defaultCellPct();
         renderWidth();
         schedulePreview();
       });
