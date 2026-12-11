@@ -332,7 +332,7 @@
       chars.forEach((ch, col) => {
         const r = item.previewer(ch, cell, s);
         const cx = x + col * w;
-        if ($('grid').checked) {
+        if ($('highlight').checked) {
           if (r.kind === 'squeezed' || r.kind === 'overflow') {
             ctx.fillStyle = r.kind === 'squeezed' ? colors.squeeze : colors.overflow;
             ctx.fillRect(cx, y - asc, w, asc - desc);
@@ -367,6 +367,7 @@
       return x + chars.length * w;
     }, colors);
 
+    $('legend').hidden = !$('highlight').checked;
     const first = items[0].entry;
     $('orig-label').textContent = all ? 'all styles' : `${first.family} ${first.style}`;
     $('mono-label').textContent = all ? 'all styles' : `${s.newFamily || 'Mono'} ${first.style}`;
@@ -571,7 +572,7 @@
       $(id).addEventListener('input', () => { renderWidth(); schedulePreview(); });
     }
     document.querySelectorAll('input[name=center]').forEach((r) => r.addEventListener('change', schedulePreview));
-    for (const id of ['sample', 'size', 'grid']) $(id).addEventListener('input', schedulePreview);
+    for (const id of ['sample', 'size', 'grid', 'highlight']) $(id).addEventListener('input', schedulePreview);
     $('style-select').addEventListener('change', (e) => { state.styleIndex = Number(e.target.value); schedulePreview(); });
     $('family-name').addEventListener('input', () => { state.nameTouched = true; validateExport(); schedulePreview(); });
     $('export').addEventListener('click', exportZip);
