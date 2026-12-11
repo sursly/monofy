@@ -461,10 +461,50 @@
           pt.probe = u ? probe(pt, outward(u)) : null;
         }
       });
+      shareStraightRuns(ct);
     }
     const result = { contours };
     strokeCache.set(cmds, result);
     return result;
+  }
+
+  /**
+   * A straight edge drawn as several segments (common where a stem meets an arch, as in m)
+   * gets one thickness for all of them. Otherwise each part would be thickened by a different
+   * amount and the edge would bend, changing its angle.
+   */
+  function shareStraightRuns(ct) {
+    const segs = ct.segs;
+    const m = segs.length;
+    const dot = (a, b) => a.x * b.x + a.y * b.y;
+    const straight = (sg) => sg.probe && sg.tStart && sg.tEnd && dot(sg.tStart, sg.tEnd) > 0.995;
+    const parent = segs.map((_, k) => k);
+    const find = (k) => (parent[k] === k ? k : (parent[k] = find(parent[k])));
+    for (let k = 0; k < m; k++) {
+      const a = segs[k], b = segs[(k + 1) % m];
+      if (a !== b && a.j === b.i && straight(a) && straight(b) && dot(a.tEnd, b.tStart) > 0.995) {
+        parent[find(k)] = find((k + 1) % m);
+      }
+    }
+    const best = new Map(); // root -> [length, probe]
+    segs.forEach((sg, k) => {
+      if (!straight(sg)) return;
+      const p0 = ct.on[sg.i], p1 = ct.on[sg.j];
+      const len = Math.hypot(p1.x - p0.x, p1.y - p0.y);
+      const r = find(k);
+      if (!best.has(r) || best.get(r)[0] < len) best.set(r, [len, sg.probe]);
+    });
+    const groupOf = new Map();
+    segs.forEach((sg, k) => {
+      if (!straight(sg)) return;
+      sg.probe = best.get(find(k))[1];
+      groupOf.set(sg, find(k));
+    });
+    for (const pt of ct.on) {
+      if (pt.segIn && pt.segOut && groupOf.has(pt.segIn) && groupOf.get(pt.segIn) === groupOf.get(pt.segOut)) {
+        pt.probe = pt.segIn.probe;
+      }
+    }
   }
 
   /** Horizontal shift (and its weight) that restores `amount` of one stroke's lost thickness. */
@@ -586,9 +626,27 @@
     const os2 = font.tables.os2 || {};
     const outline = (ch) => { const g = font.charToGlyph(ch); return g && g.index ? g.path.commands : null; };
     const angle = (font.tables.post && font.tables.post.italicAngle) || 0;
-    const tan = Math.tan((-angle * Math.PI) / 180); // > 0 for right-leaning italics
+    const declared = Math.tan((-angle * Math.PI) / 180); // > 0 for right-leaning italics
     const xHeight = os2.sxHeight || (outline('x') && bboxOf(outline('x')).yMax) || font.unitsPerEm * 0.5;
     const capHeight = os2.sCapHeight || (outline('H') && bboxOf(outline('H')).yMax) || font.unitsPerEm * 0.7;
+    // The declared italic angle is often rounded (Arimo says 12°, its stems lean 11°), so
+    // measure the lean of straight stems: both edges of l, n's left stem, H's left stem.
+    const leans = [];
+    const lean = (ch, y1, y2) => {
+      const o = outline(ch);
+      if (!o) return;
+      const a = runsFrom(scanline(o, y1))[0];
+      const b = runsFrom(scanline(o, y2))[0];
+      if (!a || !b) return;
+      leans.push((b[0] - a[0]) / (y2 - y1), (b[1] - a[1]) / (y2 - y1));
+    };
+    lean('l', xHeight * 0.2, xHeight * 0.8);
+    lean('n', xHeight * 0.15, xHeight * 0.55);
+    lean('H', capHeight * 0.15, capHeight * 0.4);
+    leans.sort((a, b) => a - b);
+    const measured = leans.length ? leans[Math.floor(leans.length / 2)] : NaN;
+    // Trust the measurement when it's plausible (within ~6° of the declared angle).
+    const tan = isFinite(measured) && Math.abs(measured - declared) < 0.1 ? measured : declared;
     const stems = measureStems(font);
 
     // Crossbar of t: vertical slice halfway between the stem and the bar's right end.
@@ -823,6 +881,17 @@
     }
   }
 
+  /** Upright copy of an outline (italic slant removed), cached so stroke analysis stays cached. */
+  const uprightCache = new WeakMap();
+  function upright(cmds, slant) {
+    if (!slant) return cmds;
+    const hit = uprightCache.get(cmds);
+    if (hit && hit.slant === slant) return hit.cmds;
+    const up = shearX(cmds, -slant);
+    uprightCache.set(cmds, { slant, cmds: up });
+    return up;
+  }
+
   /**
    * Fit one glyph into a cell.
    * @param {Array} cmds   original path commands
@@ -831,10 +900,11 @@
    * @param {object} s     { squeeze: bool, weight: 0..1, margin: 0..0.3, center: 'advance'|'ink' }
    *                       weight = share of lost stroke thickness to restore after squeezing
    * @param {number} stem  vertical stem width of this glyph's kind (caps the restoration)
+   * @param {number} slant tan of the italic angle (> 0 leans right); squeezing keeps it
    * @returns {{commands, advanceWidth, kind, scale}}
    *   kind: empty | mark | fit | squeezed | overflow
    */
-  function fitGlyph(cmds, aw, cell, s, stem = 0) {
+  function fitGlyph(cmds, aw, cell, s, stem = 0, slant = 0) {
     const bb = bboxOf(cmds);
     if (!bb) {
       return { commands: [], advanceWidth: aw === 0 ? 0 : cell, kind: 'empty', scale: 1 };
@@ -852,40 +922,44 @@
     const inkCenter = (x) => x + (cell - ink) / 2 - bb.xMin;
 
     if (s.squeeze && ink > maxInk) {
-      const left = (cell - maxInk) / 2;
+      // Italics are squeezed upright and slanted back: scaling x alone would also scale the
+      // slant (an 11° italic squeezed to 65% would lean only 7°).
+      const up = upright(cmds, slant);
+      const ub = bboxOf(up);
+      const reslant = (c) => (slant ? shearX(c, slant) : c);
       // Restore stroke weight: squeeze, then thicken each stroke by a share of what it lost.
-      // The extra width depends on k, so search for the k that lands on maxInk.
       const amount = s.weight === undefined ? (s.keepWeight ? 1 : 0) : s.weight;
-      if (amount > 0 && stem > 0) {
-        const an = analyzeStrokes(cmds);
-        const maxT = stem * 1.3;
-        let k = maxInk / ink;
-        let shape = null;
-        let width = 0;
-        for (let iter = 0; iter < 6; iter++) {
-          shape = squeezeRestore(cmds, an, k, bb.xMin, amount, maxT);
-          const b = bboxOf(shape);
-          width = b.xMax - b.xMin;
-          if (Math.abs(width - maxInk) < 0.5) break;
-          k *= maxInk / width;
-        }
-        let b = bboxOf(shape);
-        if (width > maxInk + 0.5) {
-          // Still a little wide after the search: finish with a tiny plain squeeze.
-          const f = maxInk / width;
-          shape = mapCommands(shape, (x) => b.xMin + (x - b.xMin) * f, false);
-          b = bboxOf(shape);
-        }
-        const dx = (cell - (b.xMax - b.xMin)) / 2 - b.xMin;
-        return { commands: mapCommands(shape, (x) => x + dx), advanceWidth: cell, kind: 'squeezed', scale: k };
+      const restore = amount > 0 && stem > 0;
+      const an = restore ? analyzeStrokes(up) : null;
+      const maxT = stem * 1.3;
+      const shapeAt = (k) => reslant(restore
+        ? squeezeRestore(up, an, k, ub.xMin, amount, maxT)
+        : mapCommands(up, (x) => (x - ub.xMin) * k, false));
+      const widthOf = (c) => { const b = bboxOf(c); return b.xMax - b.xMin; };
+      // The final width depends on k (restoration and slant add to it), so search for the
+      // k that lands on maxInk. Width is close to linear in k, so the secant method is quick.
+      let k0 = maxInk / ink;
+      let shape = shapeAt(k0);
+      let w0 = widthOf(shape);
+      let k1 = k0 * (maxInk / w0);
+      for (let iter = 0; iter < 8 && Math.abs(w0 - maxInk) >= 0.5; iter++) {
+        k1 = Math.min(1, Math.max(0.05, k1));
+        const next = shapeAt(k1);
+        const w1 = widthOf(next);
+        shape = next;
+        if (Math.abs(w1 - maxInk) < 0.5 || Math.abs(w1 - w0) < 1e-6) { k0 = k1; w0 = w1; break; }
+        const k2 = k1 + ((maxInk - w1) * (k1 - k0)) / (w1 - w0);
+        k0 = k1; w0 = w1; k1 = k2;
       }
-      const k = maxInk / ink;
-      return {
-        commands: mapCommands(cmds, (x) => (x - bb.xMin) * k + left),
-        advanceWidth: cell,
-        kind: 'squeezed',
-        scale: k,
-      };
+      let b = bboxOf(shape);
+      if (b.xMax - b.xMin > maxInk + 0.5) {
+        // Still a little wide (e.g. the slant alone is wider than the cell): finish with a plain squeeze.
+        const f = maxInk / (b.xMax - b.xMin);
+        shape = mapCommands(shape, (x) => b.xMin + (x - b.xMin) * f, false);
+        b = bboxOf(shape);
+      }
+      const dx = (cell - (b.xMax - b.xMin)) / 2 - b.xMin;
+      return { commands: mapCommands(shape, (x) => x + dx), advanceWidth: cell, kind: 'squeezed', scale: k0 };
     }
 
     let fx = s.center === 'ink' ? inkCenter : (x) => x + (cell - aw) / 2;
@@ -922,7 +996,7 @@
         orig = { cmds: g.path.commands.map((c) => Object.assign({}, c)), aw: g.advanceWidth || 0 };
         cache.set(g.index, orig);
       }
-      const r = Object.assign({ glyph: g }, fitGlyph(orig.cmds, orig.aw, cell, s, stemFor(entry.stems, g)));
+      const r = Object.assign({ glyph: g }, fitGlyph(orig.cmds, orig.aw, cell, s, stemFor(entry.stems, g), entry.barMetrics.slant));
       return withBars(r, g, cell, s, entry);
     };
   }
@@ -1069,7 +1143,7 @@
     let noPaper = false;
     for (let i = 0; i < font.glyphs.length; i++) {
       const g = font.glyphs.get(i);
-      const r = withBars(fitGlyph(originals[i].cmds, originals[i].aw, cell, settings, stemFor(entry.stems, g)), g, cell, settings, entry);
+      const r = withBars(fitGlyph(originals[i].cmds, originals[i].aw, cell, settings, stemFor(entry.stems, g), entry.barMetrics.slant), g, cell, settings, entry);
       if (r.bars && r.bars.added.length) barred++;
       if (r.bars && r.bars.missingPaper) noPaper = true;
       const path = new opentype.Path();
