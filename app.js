@@ -124,7 +124,24 @@
       margin: Number($('margin').value) / 100,
       center: document.querySelector('input[name=center]:checked').value,
       removeLigatures: $('ligatures').checked,
+      bars: barSettings(),
       newFamily: $('family-name').value.trim().replace(/\s+/g, ' '),
+    };
+  }
+
+  function barSettings() {
+    const glyphs = {};
+    for (const key of Object.keys(M.BAR_RECIPES)) glyphs[key] = { top: false, bottom: false };
+    document.querySelectorAll('#card-bars input[data-glyph]').forEach((cb) => {
+      glyphs[cb.dataset.glyph][cb.dataset.pos] = cb.checked;
+    });
+    return {
+      on: $('bars-on').checked,
+      glyphs,
+      length: Number($('bar-length').value) / 100,
+      flag: Number($('bar-flag').value) / 100,
+      stub: Number($('bar-stub').value) / 100,
+      thickness: Number($('bar-thickness').value) / 100,
     };
   }
 
@@ -220,6 +237,21 @@
     $('margin-field').hidden = !$('squeeze').checked;
     $('weight-field').hidden = !$('squeeze').checked;
     $('weight-value').textContent = `${$('weight').value}%`;
+    renderBars();
+  }
+
+  function renderBars() {
+    $('bars-options').hidden = !$('bars-on').checked;
+    for (const id of ['bar-length', 'bar-flag', 'bar-stub', 'bar-thickness']) {
+      $(`${id}-value`).textContent = `${$(id).value}%`;
+    }
+    const fonts = usableFonts();
+    const shown = fonts[state.styleIndex] || fonts[0];
+    if (shown) {
+      const bm = shown.entry.barMetrics;
+      const k = Number($('bar-thickness').value) / 100;
+      $('bar-thickness-hint').textContent = `Widths and lengths are a share of the cell. Thickness is measured from the crossbars of t and H in ${shown.entry.style}: ${Math.round(bm.lcBar * k)} units lowercase, ${Math.round(bm.capBar * k)} capitals.`;
+    }
   }
 
   function renderStyleSelect() {
@@ -375,6 +407,7 @@
     $('orig-label').textContent = all ? 'all styles' : `${first.family} ${first.style}`;
     $('mono-label').textContent = all ? 'all styles' : `${s.newFamily || 'Mono'} ${first.style}`;
     renderReport(items[0], s);
+    renderBarsReport(items[0], s);
   }
 
   /**
@@ -419,6 +452,25 @@
       drawLine(ctx, fontForLine(i), line, pad, y + m.asc, m.scale);
       y += m.height;
     });
+  }
+
+  /** Which letters got bars, and which already had serifs, in the style shown. */
+  function renderBarsReport(item, s) {
+    const out = $('bars-report');
+    if (!s.bars.on) { out.textContent = ''; return; }
+    if (!window.paper) { out.className = 'msg bad'; out.textContent = 'paper.js did not load, so bars can’t be added. Check your connection and reload.'; return; }
+    out.className = 'hint';
+    const cell = Math.round(s.cellRatio * item.entry.unitsPerEm);
+    const skipped = [];
+    for (const key of Object.keys(M.BAR_RECIPES)) {
+      const g = item.entry.font.charToGlyph(key);
+      if (!g || g.index === 0) continue;
+      const r = item.previewer(key, cell, s);
+      if (r.bars && r.bars.skipped.length) skipped.push(`${key} (${r.bars.skipped.join(' and ')})`);
+    }
+    out.textContent = skipped.length
+      ? `Already has a serif, left as is: ${skipped.join(', ')}.`
+      : '';
   }
 
   function renderReport(item, s) {
@@ -571,10 +623,11 @@
       renderWidth();
       schedulePreview();
     });
-    for (const id of ['squeeze', 'weight', 'margin', 'ligatures']) {
+    for (const id of ['squeeze', 'weight', 'margin', 'ligatures', 'bars-on', 'bar-length', 'bar-flag', 'bar-stub', 'bar-thickness']) {
       $(id).addEventListener('input', () => { renderWidth(); schedulePreview(); });
     }
     document.querySelectorAll('input[name=center]').forEach((r) => r.addEventListener('change', schedulePreview));
+    document.querySelectorAll('#card-bars input[data-glyph]').forEach((cb) => cb.addEventListener('change', schedulePreview));
     for (const id of ['sample', 'size', 'grid', 'highlight']) $(id).addEventListener('input', schedulePreview);
     $('style-select').addEventListener('change', (e) => { state.styleIndex = Number(e.target.value); renderWidth(); schedulePreview(); });
     $('family-name').addEventListener('input', () => { state.nameTouched = true; validateExport(); schedulePreview(); });

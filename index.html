@@ -68,8 +68,8 @@
     padding: 20px 24px 40px;
     align-items: start;
   }
-  @media (max-width: 900px) { .layout { grid-template-columns: 1fr; } }
-  aside { display: flex; flex-direction: column; gap: 16px; }
+  @media (max-width: 900px) { .layout { grid-template-columns: minmax(0, 1fr); } }
+  aside { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
   .card {
     background: var(--panel);
     border: 1px solid var(--line);
@@ -164,6 +164,12 @@
   .results li { padding: 6px 0; border-top: 1px solid var(--line); }
   .results .sample { font-size: 22px; line-height: 1.3; white-space: pre; overflow: hidden; text-overflow: ellipsis; }
   .results .note { color: var(--muted); font-size: 12px; }
+  .bars-table { border-collapse: collapse; width: 100%; margin: 12px 0 4px; font-size: 13px; }
+  .bars-table th { text-align: left; font-weight: 600; color: var(--muted); font-size: 12px; padding: 0 0 4px; }
+  .bars-table td { padding: 3px 0; border-top: 1px solid var(--line); }
+  .bars-table td.g { font-family: var(--mono); font-size: 15px; width: 32px; }
+  .bars-table td.na { color: var(--muted); }
+  .bars-table label { display: inline-flex; align-items: center; gap: 5px; cursor: pointer; }
   footer { color: var(--muted); font-size: 12.5px; padding: 0 24px 30px; }
   details summary { cursor: pointer; color: var(--muted); }
   details p { margin: 8px 0; }
@@ -240,8 +246,46 @@
       </div>
     </section>
 
+    <section class="card" id="card-bars">
+      <h2>3 · Serif bars</h2>
+      <label class="row"><input type="checkbox" id="bars-on" checked> Add bars to narrow letters</label>
+      <p class="hint">Fills the empty space around i, j, l, r, I and 1 with flat bars. Their thickness comes from the font's own crossbars (t and H). Letters that already have a serif in that spot are left alone.</p>
+      <div id="bars-options">
+        <table class="bars-table">
+          <thead><tr><th></th><th>Top</th><th>Bottom</th></tr></thead>
+          <tbody>
+            <tr><td class="g">I</td><td><label><input type="checkbox" data-glyph="I" data-pos="top" checked> bar</label></td><td><label><input type="checkbox" data-glyph="I" data-pos="bottom" checked> bar</label></td></tr>
+            <tr><td class="g">i</td><td><label><input type="checkbox" data-glyph="i" data-pos="top" checked> flag</label></td><td><label><input type="checkbox" data-glyph="i" data-pos="bottom" checked> bar</label></td></tr>
+            <tr><td class="g">j</td><td><label><input type="checkbox" data-glyph="j" data-pos="top" checked> flag</label></td><td class="na">–</td></tr>
+            <tr><td class="g">l</td><td><label><input type="checkbox" data-glyph="l" data-pos="top" checked> flag</label></td><td><label><input type="checkbox" data-glyph="l" data-pos="bottom" checked> bar</label></td></tr>
+            <tr><td class="g">r</td><td><label><input type="checkbox" data-glyph="r" data-pos="top"> flag</label></td><td><label><input type="checkbox" data-glyph="r" data-pos="bottom" checked> short bar</label></td></tr>
+            <tr><td class="g">1</td><td class="na">–</td><td><label><input type="checkbox" data-glyph="1" data-pos="bottom" checked> bar</label></td></tr>
+          </tbody>
+        </table>
+        <p class="hint">Accented forms (í, ĵ, ŕ, Í …) get the same bars.</p>
+        <div class="field">
+          <div class="head"><label for="bar-length">Bar width</label><span class="value" id="bar-length-value">72%</span></div>
+          <input type="range" id="bar-length" min="40" max="92" step="1" value="72">
+        </div>
+        <div class="field">
+          <div class="head"><label for="bar-flag">Flag length</label><span class="value" id="bar-flag-value">28%</span></div>
+          <input type="range" id="bar-flag" min="10" max="45" step="1" value="28">
+        </div>
+        <div class="field">
+          <div class="head"><label for="bar-stub">Short bar (r)</label><span class="value" id="bar-stub-value">22%</span></div>
+          <input type="range" id="bar-stub" min="8" max="40" step="1" value="22">
+        </div>
+        <div class="field">
+          <div class="head"><label for="bar-thickness">Thickness</label><span class="value" id="bar-thickness-value">100%</span></div>
+          <input type="range" id="bar-thickness" min="50" max="160" step="5" value="100">
+          <p class="hint" id="bar-thickness-hint">Widths and lengths are a share of the cell. 100% thickness matches the font's crossbars.</p>
+        </div>
+        <p class="hint" id="bars-report"></p>
+      </div>
+    </section>
+
     <section class="card" id="card-export">
-      <h2>3 · Export</h2>
+      <h2>4 · Export</h2>
       <div class="field">
         <div class="head"><label for="family-name">New family name</label></div>
         <input type="text" id="family-name" autocomplete="off" spellcheck="false" placeholder="Family Mono">
@@ -257,7 +301,7 @@
     <section class="card">
       <details>
         <summary>What this does to the font</summary>
-        <p>Every glyph gets the same advance width and is centered in its cell. Zero-width combining marks stay zero-width. Kerning is removed (it would break the grid), as are ligatures if you leave that box checked.</p>
+        <p>Every glyph gets the same advance width and is centered in its cell. Narrow letters can get flat serif bars, merged into the outline. Zero-width combining marks stay zero-width. Kerning is removed (it would break the grid), as are ligatures if you leave that box checked.</p>
         <p>The output is OpenType with CFF outlines (.otf). TrueType hinting and GPOS features such as mark positioning are not kept. Other OpenType substitution features (small caps, figures, stylistic sets) are kept when possible.</p>
         <p>The family is renamed, the original copyright notice is kept and a derivative note is added, and the zip includes OFL.txt as the license requires.</p>
       </details>
@@ -307,6 +351,9 @@
         crossorigin="anonymous"></script>
 <script src="https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js"
         integrity="sha384-+mbV2IY1Zk/X1p/nWllGySJSUN8uMs+gUAN10Or95UBH0fpj6GfKgPmgC5EXieXG"
+        crossorigin="anonymous"></script>
+<script src="https://cdn.jsdelivr.net/npm/paper@0.17.0/dist/paper-core.min.js"
+        integrity="sha384-gEmegBKRT6L+DIqjFe+6tIxhQ7JBbgggu3FMFb3mCDohcT6VmOXNW41bs+JB/Tv/"
         crossorigin="anonymous"></script>
 <script src="ofl-text.js"></script>
 <script src="core.js"></script>

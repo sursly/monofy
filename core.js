@@ -3,15 +3,16 @@
  * No DOM access here, so the same file runs in the browser and in Node tests.
  *
  * Browser: loaded after opentype.js, exposes window.Monospacer.
- * Node:    const Monospacer = require('./core.js')(require('opentype.js'));
+ * Node:    const Monospacer = require('./core.js')(require('opentype.js'), paper);
+ *          (paper.js is optional; without it serif bars are skipped)
  */
 (function (root, factory) {
   if (typeof module === 'object' && module.exports) {
     module.exports = factory;
   } else {
-    root.Monospacer = factory(root.opentype);
+    root.Monospacer = factory(root.opentype, root.paper);
   }
-}(typeof self !== 'undefined' ? self : this, function (opentype) {
+}(typeof self !== 'undefined' ? self : this, function (opentype, paperLib) {
   'use strict';
 
   const TOOL_NAME = 'Monospacer';
@@ -216,6 +217,7 @@
       unitsPerEm: font.unitsPerEm,
       avgWidth: averageWidth(font),
       stems: measureStems(font),
+      barMetrics: measureBarMetrics(font),
       weightClass: os2.usWeightClass || 400,
       isItalic: !!(os2.fsSelection & 1) || (font.tables.post && font.tables.post.italicAngle < 0),
       numGlyphs: font.glyphs.length,
@@ -510,6 +512,317 @@
     return out;
   }
 
+
+  // ---------------------------------------------------------------------------
+  // Serif bars for narrow letters (i, j, l, r, I, 1)
+  //
+  // Everything is measured from the font: where each glyph's stem is, how thick the
+  // font's horizontal strokes are (t and H crossbars), and whether a serif already exists
+  // at each position. Bars are drawn as rectangles in an upright copy of the glyph (italics
+  // are un-slanted first), merged into the outline with paper.js, then slanted back.
+
+  /** Which bars each letter can get. top: flag (left) or full bar; bottom: full bar or stub. */
+  const BAR_RECIPES = {
+    I: { top: 'full', bottom: 'full', caps: true },
+    i: { top: 'flag', bottom: 'full' },
+    j: { top: 'flag' },
+    l: { top: 'flag', bottom: 'full' },
+    r: { top: 'flag', bottom: 'stub' },
+    1: { bottom: 'full', caps: true },
+  };
+
+  const DEFAULT_BARS = {
+    on: true,
+    glyphs: {
+      I: { top: true, bottom: true },
+      i: { top: true, bottom: true },
+      j: { top: true, bottom: false },
+      l: { top: true, bottom: true },
+      r: { top: false, bottom: true },
+      1: { top: false, bottom: true },
+    },
+    length: 0.72,    // full bars, share of the cell
+    flag: 0.28,      // how far a top flag reaches left of the stem, share of the cell
+    stub: 0.22,      // how far the r's short bar reaches each side of the stem
+    thickness: 1,    // multiplier on the measured horizontal stroke thickness
+  };
+
+  /** Pairs of crossings -> ink runs [[a, b], ...]. */
+  function runsFrom(xs) {
+    const out = [];
+    for (let i = 0; i + 1 < xs.length; i += 2) out.push([xs[i], xs[i + 1]]);
+    return out;
+  }
+
+  function swapXY(cmds) {
+    return cmds.map((c) => {
+      const o = { type: c.type };
+      if (c.type !== 'Z') { o.x = c.y; o.y = c.x; }
+      if (c.type === 'Q' || c.type === 'C') { o.x1 = c.y1; o.y1 = c.x1; }
+      if (c.type === 'C') { o.x2 = c.y2; o.y2 = c.x2; }
+      return o;
+    });
+  }
+
+  /** Ink runs along a vertical line at x, as [[yBottom, yTop], ...]. */
+  function columnRuns(cmds, x) {
+    return runsFrom(scanline(swapXY(cmds), x));
+  }
+
+  /** Move points horizontally by a function of (x, y): used to un-slant and re-slant italics. */
+  function shearX(cmds, tan) {
+    if (!tan) return cmds;
+    return cmds.map((c) => {
+      const o = Object.assign({}, c);
+      if (c.type !== 'Z') o.x = c.x + c.y * tan;
+      if (c.type === 'Q' || c.type === 'C') o.x1 = c.x1 + c.y1 * tan;
+      if (c.type === 'C') o.x2 = c.x2 + c.y2 * tan;
+      return o;
+    });
+  }
+
+  /** Thickness of the font's horizontal strokes, and its slant. */
+  function measureBarMetrics(font) {
+    const os2 = font.tables.os2 || {};
+    const outline = (ch) => { const g = font.charToGlyph(ch); return g && g.index ? g.path.commands : null; };
+    const angle = (font.tables.post && font.tables.post.italicAngle) || 0;
+    const tan = Math.tan((-angle * Math.PI) / 180); // > 0 for right-leaning italics
+    const xHeight = os2.sxHeight || (outline('x') && bboxOf(outline('x')).yMax) || font.unitsPerEm * 0.5;
+    const capHeight = os2.sCapHeight || (outline('H') && bboxOf(outline('H')).yMax) || font.unitsPerEm * 0.7;
+    const stems = measureStems(font);
+
+    // Crossbar of t: vertical slice halfway between the stem and the bar's right end.
+    let lcBar = 0;
+    const t = outline('t');
+    if (t) {
+      const up = shearX(t, -tan);
+      const stem = runsFrom(scanline(up, xHeight * 0.4))[0];
+      const bb = bboxOf(up);
+      if (stem && bb.xMax > stem[1]) {
+        const runs = columnRuns(up, (stem[1] + bb.xMax) / 2);
+        const bar = runs.filter(([a, b]) => b > xHeight * 0.5).pop();
+        if (bar) lcBar = bar[1] - bar[0];
+      }
+    }
+    // Crossbar of H: vertical slice through the middle.
+    let capBar = 0;
+    const H = outline('H');
+    if (H) {
+      const up = shearX(H, -tan);
+      const bb = bboxOf(up);
+      const runs = columnRuns(up, (bb.xMin + bb.xMax) / 2);
+      const bar = runs.sort((a, b) => Math.abs((a[0] + a[1]) / 2 - capHeight / 2) - Math.abs((b[0] + b[1]) / 2 - capHeight / 2))[0];
+      if (bar) capBar = bar[1] - bar[0];
+    }
+    const sane = (v, stem) => (v > stem * 0.2 && v < stem * 1.5 ? v : stem * 0.8);
+    return {
+      lcBar: sane(lcBar, stems.lower),
+      capBar: sane(capBar, stems.upper),
+      xHeight,
+      capHeight,
+      slant: tan,
+    };
+  }
+
+  /** The bar recipe key for a glyph: i, í, ı and ĩ all count as "i". */
+  function barKey(glyph) {
+    const u = glyph && glyph.unicode;
+    if (u === undefined) return null;
+    if (u === 0x131) return 'i'; // dotless i
+    if (u === 0x237) return 'j'; // dotless j
+    const base = String.fromCodePoint(u).normalize('NFD')[0];
+    return BAR_RECIPES[base] ? base : null;
+  }
+
+  let paperReady = false;
+  function getPaper() {
+    const p = paperLib || (typeof self !== 'undefined' ? self.paper : null);
+    if (!p) return null;
+    if (!paperReady) { p.setup(new p.Size(1, 1)); paperReady = true; }
+    return p;
+  }
+
+  function signedArea(cmds) {
+    let area = 0;
+    for (const pts of flatten(cmds, 4)) {
+      for (let i = 0; i < pts.length; i++) {
+        const [ax, ay] = pts[i];
+        const [bx, by] = pts[(i + 1) % pts.length];
+        area += ax * by - bx * ay;
+      }
+    }
+    return area;
+  }
+
+  function toPathData(cmds) {
+    return cmds.map((c) => {
+      if (c.type === 'M' || c.type === 'L') return `${c.type}${c.x} ${c.y}`;
+      if (c.type === 'Q') return `Q${c.x1} ${c.y1} ${c.x} ${c.y}`;
+      if (c.type === 'C') return `C${c.x1} ${c.y1} ${c.x2} ${c.y2} ${c.x} ${c.y}`;
+      return 'Z';
+    }).join('');
+  }
+
+  function fromPaper(item) {
+    const out = [];
+    const paths = item.children ? item.children : [item];
+    for (const path of paths) {
+      const segs = path.segments;
+      if (!segs || segs.length < 2) continue;
+      out.push({ type: 'M', x: segs[0].point.x, y: segs[0].point.y });
+      const n = segs.length;
+      for (let i = 1; i <= n; i++) {
+        const a = segs[i - 1];
+        const b = segs[i % n];
+        const straight = a.handleOut.isZero() && b.handleIn.isZero();
+        if (straight) {
+          if (i < n) out.push({ type: 'L', x: b.point.x, y: b.point.y });
+        } else {
+          out.push({
+            type: 'C',
+            x1: a.point.x + a.handleOut.x, y1: a.point.y + a.handleOut.y,
+            x2: b.point.x + b.handleIn.x, y2: b.point.y + b.handleIn.y,
+            x: b.point.x, y: b.point.y,
+          });
+        }
+      }
+      out.push({ type: 'Z' });
+    }
+    return out;
+  }
+
+  /** Union of an outline and some rectangles [x1, y1, x2, y2], keeping the outline's direction. */
+  function uniteRects(cmds, rects) {
+    const paper = getPaper();
+    if (!paper) return null;
+    let shape = new paper.CompoundPath({ pathData: toPathData(cmds), insert: false, fillRule: 'nonzero' });
+    for (const [x1, y1, x2, y2] of rects) {
+      const rect = new paper.Path.Rectangle({ from: [x1, y1], to: [x2, y2], insert: false });
+      const merged = shape.unite(rect, { insert: false });
+      shape = merged;
+    }
+    let out = fromPaper(shape);
+    if (Math.sign(signedArea(out)) !== Math.sign(signedArea(cmds))) {
+      if (shape.children) shape.children.forEach((c) => c.reverse()); else shape.reverse();
+      out = fromPaper(shape);
+    }
+    return out;
+  }
+
+  /**
+   * Add serif bars to one fitted glyph. Returns null if the glyph doesn't get bars.
+   * @param {Array} cmds  fitted commands (already in the cell)
+   * @param {object} glyph  opentype.js glyph (for its Unicode value)
+   * @param {number} cell
+   * @param {object} bars  settings, see DEFAULT_BARS
+   * @param {object} m     entry.barMetrics
+   * @returns {{commands, added: string[], skipped: string[]}|null}
+   */
+  function addBars(cmds, glyph, cell, bars, m) {
+    if (!bars || !bars.on || !m || !cmds.length) return null;
+    const key = barKey(glyph);
+    if (!key) return null;
+    const recipe = BAR_RECIPES[key];
+    const want = bars.glyphs[key] || {};
+    const doTop = recipe.top && want.top;
+    const doBottom = recipe.bottom && want.bottom;
+    if (!doTop && !doBottom) return null;
+
+    let up = shearX(cmds, -m.slant);
+    const th = (recipe.caps ? m.capBar : m.lcBar) * (bars.thickness || 1);
+    const ref = recipe.caps ? m.capHeight : m.xHeight;
+    const probeY = key === 'r' || key === '1' ? ref * 0.3 : ref * 0.5;
+
+    // Stem: first ink run at probe height, and its vertical extent.
+    const stem = runsFrom(scanline(up, probeY))[0];
+    if (!stem) return null;
+    const [sL, sR] = stem;
+    const sw = sR - sL;
+    const mid = (sL + sR) / 2;
+    const extent = columnRuns(up, mid).find(([a, b]) => a <= probeY && b >= probeY);
+    if (!extent) return null;
+    const [bottom, top] = extent;
+
+    // Existing serifs: ink much wider than the stem just inside the stem's ends.
+    const runAt = (y) => runsFrom(scanline(up, y)).find(([a, b]) => a <= mid && b >= mid);
+    const footRun = runAt(bottom + th * 0.5);
+    const headRun = runAt(top - th * 0.5);
+    const hasFoot = footRun && footRun[1] - footRun[0] > sw * 1.5;
+    const hasHead = headRun && (sL - headRun[0] > sw * 0.4 || headRun[1] - headRun[0] > sw * 1.5);
+
+    const added = [];
+    const skipped = [];
+    const rects = [];
+    const L = bars.length * cell;
+    const edge = cell * 0.04;
+    const fullBottom = doBottom && recipe.bottom === 'full' && !hasFoot;
+    // The cell's center line, in upright coordinates. For italics it is the slanted axis
+    // through the cell's center at half the stem height, so bars sit evenly once re-slanted.
+    const cu = cell / 2 - (ref / 2) * m.slant;
+    // Keep a bar inside the cell after re-slanting (its corners move by y * slant).
+    const clampRect = ([x1, y1, x2, y2]) => {
+      const lo = Math.min(y1 * m.slant, y2 * m.slant);
+      const hi = Math.max(y1 * m.slant, y2 * m.slant);
+      return [Math.max(x1, edge - lo), y1, Math.min(x2, cell - edge - hi), y2];
+    };
+
+    // With a centered bottom bar and a flag on the left, nudge the stem right so the
+    // letter balances (as monospace designs do), then lay bars out on the cell.
+    if (fullBottom) {
+      const flagShift = doTop && recipe.top === 'flag' && !hasHead ? bars.flag * cell * 0.18 : 0;
+      const dx = cu + flagShift - mid;
+      up = mapCommands(up, (x) => x + dx, false);
+      return finish(dx);
+    }
+    return finish(0);
+
+    function finish(dx) {
+      const l = sL + dx, r = sR + dx;
+      if (doTop) {
+        if (hasHead) skipped.push('top');
+        else if (recipe.top === 'flag') {
+          rects.push(clampRect([l - bars.flag * cell, top - th, r, top]));
+          added.push('top');
+        } else {
+          rects.push(clampRect([cu - L / 2, top - th, cu + L / 2, top]));
+          added.push('top');
+        }
+      }
+      if (doBottom) {
+        if (hasFoot) skipped.push('bottom');
+        else if (recipe.bottom === 'full') {
+          rects.push(clampRect([cu - L / 2, bottom, cu + L / 2, bottom + th]));
+          added.push('bottom');
+        } else {
+          rects.push(clampRect([l - bars.stub * cell, bottom, r + bars.stub * cell, bottom + th]));
+          added.push('bottom');
+        }
+      }
+      if (!rects.length) return { commands: null, added, skipped };
+      const merged = uniteRects(up, rects);
+      if (!merged) return { commands: null, added: [], skipped, missingPaper: true };
+      let out = shearX(merged, m.slant);
+      let b = bboxOf(out);
+      const room = cell - 2 * edge;
+      if (b.xMax - b.xMin > room) {
+        // Bars plus a wide accent (ĺ, ľ in italics) don't fit: squeeze the whole glyph a little.
+        const k = room / (b.xMax - b.xMin);
+        out = mapCommands(out, (x) => b.xMin + (x - b.xMin) * k, false);
+        b = bboxOf(out);
+      }
+      let shift = 0;
+      if (!fullBottom || b.xMax - b.xMin > cell) {
+        // No bar anchors the layout (or nothing fits anyway): center the ink in the cell.
+        shift = (cell - (b.xMax - b.xMin)) / 2 - b.xMin;
+      } else if (b.xMin < 0) {
+        shift = -b.xMin; // e.g. an accent sticking out: nudge the whole glyph back in
+      } else if (b.xMax > cell) {
+        shift = cell - b.xMax;
+      }
+      return { commands: mapCommands(out, (x) => x + shift), added, skipped };
+    }
+  }
+
   /**
    * Fit one glyph into a cell.
    * @param {Array} cmds   original path commands
@@ -588,6 +901,17 @@
     return { commands: mapCommands(cmds, fx), advanceWidth: cell, kind: overflow ? 'overflow' : 'fit', scale: 1 };
   }
 
+  /** Apply serif bars to a fitGlyph result (in place); records what happened in r.bars. */
+  function withBars(r, g, cell, s, entry) {
+    if (r.kind === 'empty' || r.kind === 'mark') return r;
+    const b = addBars(r.commands, g, cell, s.bars, entry.barMetrics);
+    if (b) {
+      if (b.commands) r.commands = b.commands;
+      r.bars = { added: b.added, skipped: b.skipped, missingPaper: !!b.missingPaper };
+    }
+    return r;
+  }
+
   /** Per-font cache of original commands, so the preview never re-reads lazy paths. */
   function makePreviewer(entry) {
     const cache = new Map();
@@ -598,7 +922,8 @@
         orig = { cmds: g.path.commands.map((c) => Object.assign({}, c)), aw: g.advanceWidth || 0 };
         cache.set(g.index, orig);
       }
-      return Object.assign({ glyph: g }, fitGlyph(orig.cmds, orig.aw, cell, s, stemFor(entry.stems, g)));
+      const r = Object.assign({ glyph: g }, fitGlyph(orig.cmds, orig.aw, cell, s, stemFor(entry.stems, g)));
+      return withBars(r, g, cell, s, entry);
     };
   }
 
@@ -740,9 +1065,13 @@
     // 2. Fit each glyph into the cell.
     const used = new Set();
     let squeezed = 0;
+    let barred = 0;
+    let noPaper = false;
     for (let i = 0; i < font.glyphs.length; i++) {
       const g = font.glyphs.get(i);
-      const r = fitGlyph(originals[i].cmds, originals[i].aw, cell, settings, stemFor(entry.stems, g));
+      const r = withBars(fitGlyph(originals[i].cmds, originals[i].aw, cell, settings, stemFor(entry.stems, g)), g, cell, settings, entry);
+      if (r.bars && r.bars.added.length) barred++;
+      if (r.bars && r.bars.missingPaper) noPaper = true;
       const path = new opentype.Path();
       path.commands = r.commands;
       g.path = path;
@@ -754,6 +1083,8 @@
       if (r.kind === 'squeezed') squeezed++;
     }
     if (squeezed) notes.push(`${squeezed} wide glyphs squeezed to fit.`);
+    if (barred) notes.push(`Serif bars added to ${barred} glyphs.`);
+    if (noPaper) notes.push('Serif bars skipped: paper.js is not loaded.');
 
     // 3. Tables: no kerning, no variations, no hinting-only or SVG data.
     font.kerningPairs = {};
@@ -870,6 +1201,9 @@
       settings.squeeze
         ? `- Glyphs wider than the cell (minus a ${Math.round(settings.margin * 100)}% margin) squeezed horizontally${settings.weight > 0 ? `, then each stroke given back ${Math.round(settings.weight * 100)}% of the thickness it lost` : ''}.`
         : '- Wide glyphs left as drawn (they may overflow their cell).',
+      settings.bars && settings.bars.on
+        ? `- Flat serif bars added to narrow letters (${Object.keys(settings.bars.glyphs).filter((k) => settings.bars.glyphs[k].top || settings.bars.glyphs[k].bottom).join(', ')} and their accented forms) where the font has no serif, sized from its own stems and crossbars.`
+        : null,
       '- Zero-width combining marks kept zero-width.',
       '- Kerning removed. post.isFixedPitch = 1, OS/2 PANOSE proportion = monospaced.',
       settings.removeLigatures ? '- Ligature features (liga, dlig, clig, hlig) removed.' : null,
@@ -895,6 +1229,11 @@
     fitGlyph,
     measureStems,
     analyzeStrokes,
+    measureBarMetrics,
+    addBars,
+    barKey,
+    BAR_RECIPES,
+    DEFAULT_BARS,
     makePreviewer,
     report,
     removeLigatureFeatures,
