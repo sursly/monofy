@@ -322,17 +322,6 @@
     return { lower: lower || upper || fallback, upper: upper || lower || fallback };
   }
 
-  /** Narrowest white gap between two ink runs, at 40% of the glyph's height (0 if none). */
-  function narrowestCounter(cmds, bb) {
-    const xs = scanline(cmds, bb.yMin + (bb.yMax - bb.yMin) * 0.4);
-    let min = 0;
-    for (let i = 2; i + 1 < xs.length; i += 2) {
-      const gap = xs[i] - xs[i - 1];
-      if (gap > 0 && (!min || gap < min)) min = gap;
-    }
-    return min;
-  }
-
   /** Which stem width applies to a glyph: uppercase letters use the "H" stem. */
   function stemFor(stems, glyph) {
     const u = glyph && glyph.unicode;
@@ -341,77 +330,182 @@
     return ch !== ch.toLowerCase() && ch === ch.toUpperCase() ? stems.upper : stems.lower;
   }
 
+  // ---------------------------------------------------------------------------
+  // Stroke-aware weight restoration for squeezed glyphs
+  //
+  // Squeezing by k thins each stroke by a factor that depends on its direction: vertical
+  // stems lose the most (to k), diagonals less, horizontal bars nothing. We measure every
+  // stroke of the original outline once (thickness along its normal, and the white gap
+  // beside it), then after squeezing move each outline point sideways so its stroke regains
+  // a chosen share of what it lost. Each stroke returns toward its own thickness, so thin
+  // and thick strokes keep their contrast.
+
+  const strokeCache = new WeakMap();
+
+  function sub(a, b) { return { x: a.x - b.x, y: a.y - b.y }; }
+  function unit(v) { const l = Math.hypot(v.x, v.y); return l ? { x: v.x / l, y: v.y / l } : null; }
+
+  /** Distance along a ray to the nearest outline edge (beyond `minDist`), or Infinity. */
+  function rayHit(polys, px, py, dx, dy, minDist) {
+    let best = Infinity;
+    for (const pts of polys) {
+      for (let i = 0; i < pts.length; i++) {
+        const [ax, ay] = pts[i];
+        const [bx, by] = pts[(i + 1) % pts.length];
+        const ex = bx - ax, ey = by - ay;
+        const den = dx * ey - dy * ex;
+        if (Math.abs(den) < 1e-9) continue;
+        const wx = ax - px, wy = ay - py;
+        const sDist = (wx * ey - wy * ex) / den;
+        const u = (wx * dy - wy * dx) / den;
+        if (sDist > minDist && u >= 0 && u <= 1 && sDist < best) best = sDist;
+      }
+    }
+    return best;
+  }
+
   /**
-   * Make an outline wider by `strength` font units on the x axis only (vertical strokes get
-   * thicker, horizontal strokes don't). A port of FreeType's FT_Outline_EmboldenXY with
-   * ystrength = 0: every point moves along the bisector of its two neighbouring edges.
-   * The left edge stays put and the right edge moves right by `strength`.
+   * Measure the strokes of an outline. Returns per-contour on-curve points (with the command
+   * fields that hold them) and segments, each with an outward normal n, stroke thickness t
+   * and white gap g, all in the original (unsqueezed) geometry.
    */
-  function emboldenX(cmds, strength) {
-    const out = cmds.map((c) => Object.assign({}, c));
+  function analyzeStrokes(cmds) {
+    const cached = strokeCache.get(cmds);
+    if (cached) return cached;
+    const polys = flatten(cmds, 8);
+    let area = 0;
+    for (const pts of polys) {
+      for (let i = 0; i < pts.length; i++) {
+        const [ax, ay] = pts[i];
+        const [bx, by] = pts[(i + 1) % pts.length];
+        area += ax * by - bx * ay;
+      }
+    }
+    // Ink lies left of the direction of travel for counter-clockwise ("PostScript") outlines.
+    const outward = area >= 0 ? (t) => ({ x: t.y, y: -t.x }) : (t) => ({ x: -t.y, y: t.x });
+    const probe = (pt, n) => ({
+      n,
+      t: rayHit(polys, pt.x, pt.y, -n.x, -n.y, 0.5),
+      g: rayHit(polys, pt.x, pt.y, n.x, n.y, 0.5),
+    });
+
     const contours = [];
     let cur = null;
-    for (const c of out) {
-      if (c.type === 'M') { cur = [[c, 'x', 'y']]; contours.push(cur); }
-      else if (!cur) continue;
-      else if (c.type === 'L') cur.push([c, 'x', 'y']);
-      else if (c.type === 'Q') cur.push([c, 'x1', 'y1'], [c, 'x', 'y']);
-      else if (c.type === 'C') cur.push([c, 'x1', 'y1'], [c, 'x2', 'y2'], [c, 'x', 'y']);
-    }
-    // Outline direction: clockwise outer contours ("TrueType" orientation) have negative area.
-    let area = 0;
-    for (const pts of contours) {
-      for (let i = 0; i < pts.length; i++) {
-        const [a, ax, ay] = pts[i];
-        const [b, bx, by] = pts[(i + 1) % pts.length];
-        area += a[ax] * b[by] - b[bx] * a[ay];
+    cmds.forEach((c, ci) => {
+      if (c.type === 'M') {
+        cur = { on: [{ x: c.x, y: c.y, refs: [ci] }], segs: [] };
+        contours.push(cur);
+        return;
       }
-    }
-    const tt = area < 0;
-    const xs = strength / 2;
+      if (!cur) return;
+      if (c.type === 'Z') {
+        const first = cur.on[0];
+        const last = cur.on[cur.on.length - 1];
+        if (cur.on.length > 1 && Math.abs(first.x - last.x) < 1e-6 && Math.abs(first.y - last.y) < 1e-6) {
+          // Explicit closing point: merge it into the start point.
+          first.refs.push(...last.refs);
+          cur.on.pop();
+          cur.segs[cur.segs.length - 1].j = 0;
+        } else if (cur.on.length > 1) {
+          cur.segs.push({ i: cur.on.length - 1, j: 0, type: 'L', ci: -1 });
+        }
+        cur = null;
+        return;
+      }
+      const i = cur.on.length - 1;
+      cur.on.push({ x: c.x, y: c.y, refs: [ci] });
+      cur.segs.push({ i, j: i + 1, type: c.type, ci });
+    });
 
-    for (const pts of contours) {
-      const n = pts.length;
-      if (n < 2) continue;
-      const P = pts.map(([c, kx, ky]) => ({ x: c[kx], y: c[ky] }));
-      const NX = P.map((p) => p.x);
-      const next = (v) => (v < n - 1 ? v + 1 : 0);
-      let inX = 0, inY = 0, lIn = 0;
-      let ancX = 0, ancY = 0, lAnc = 0;
-      let i = n - 1, j = 0, k = -1;
-      while (j !== i && i !== k) {
-        let outX, outY, lOut;
-        if (j !== k) {
-          outX = P[j].x - P[i].x;
-          outY = P[j].y - P[i].y;
-          lOut = Math.hypot(outX, outY);
-          if (lOut === 0) { j = next(j); continue; }
-          outX /= lOut;
-          outY /= lOut;
+    for (const ct of contours) {
+      const n = ct.on.length;
+      if (n < 2) { ct.skip = true; continue; }
+      for (const sg of ct.segs) {
+        const p0 = ct.on[sg.i], p1 = ct.on[sg.j];
+        const c = sg.ci >= 0 ? cmds[sg.ci] : null;
+        let mid, tan, t0, t1;
+        if (sg.type === 'Q') {
+          const q = { x: c.x1, y: c.y1 };
+          mid = { x: 0.25 * p0.x + 0.5 * q.x + 0.25 * p1.x, y: 0.25 * p0.y + 0.5 * q.y + 0.25 * p1.y };
+          tan = sub(p1, p0);
+          t0 = unit(sub(q, p0)) || unit(sub(p1, p0));
+          t1 = unit(sub(p1, q)) || unit(sub(p1, p0));
+        } else if (sg.type === 'C') {
+          const a = { x: c.x1, y: c.y1 }, b = { x: c.x2, y: c.y2 };
+          mid = { x: (p0.x + 3 * a.x + 3 * b.x + p1.x) / 8, y: (p0.y + 3 * a.y + 3 * b.y + p1.y) / 8 };
+          tan = { x: p1.x - p0.x + b.x - a.x, y: p1.y - p0.y + b.y - a.y };
+          t0 = unit(sub(a, p0)) || unit(sub(b, p0)) || unit(sub(p1, p0));
+          t1 = unit(sub(p1, b)) || unit(sub(p1, a)) || unit(sub(p1, p0));
         } else {
-          outX = ancX; outY = ancY; lOut = lAnc;
+          mid = { x: (p0.x + p1.x) / 2, y: (p0.y + p1.y) / 2 };
+          tan = sub(p1, p0);
+          t0 = t1 = unit(tan);
         }
-        if (lIn !== 0) {
-          if (k < 0) { k = i; ancX = inX; ancY = inY; lAnc = lIn; }
-          let d = inX * outX + inY * outY;
-          let sx = 0;
-          if (d > -0.9375) { // skip turns sharper than ~160 degrees
-            d += 1;
-            sx = inY + outY;
-            if (tt) sx = -sx;
-            let q = outX * inY - outY * inX;
-            if (tt) q = -q;
-            const l = Math.min(lIn, lOut);
-            sx = xs * q <= l * d ? (sx * xs) / d : (sx * l) / q;
-          }
-          for (; i !== j; i = next(i)) NX[i] = P[i].x + xs + sx;
-        } else {
-          i = j;
-        }
-        inX = outX; inY = outY; lIn = lOut;
-        j = next(j);
+        sg.tStart = t0;
+        sg.tEnd = t1;
+        const u = unit(tan);
+        sg.probe = u ? probe(mid, outward(u)) : null;
       }
-      pts.forEach(([c, kx], idx) => { c[kx] = NX[idx]; });
+      // Smooth points (tangent continues through them) are probed on the spot; corners
+      // borrow from their two segments.
+      const segIn = new Array(n), segOut = new Array(n);
+      for (const sg of ct.segs) { segOut[sg.i] = sg; segIn[sg.j] = sg; }
+      ct.on.forEach((pt, idx) => {
+        pt.segIn = segIn[idx];
+        pt.segOut = segOut[idx];
+        const a = pt.segIn && pt.segIn.tEnd, b = pt.segOut && pt.segOut.tStart;
+        if (a && b && a.x * b.x + a.y * b.y > 0.9) {
+          const u = unit({ x: a.x + b.x, y: a.y + b.y });
+          pt.probe = u ? probe(pt, outward(u)) : null;
+        }
+      });
+    }
+    const result = { contours };
+    strokeCache.set(cmds, result);
+    return result;
+  }
+
+  /** Horizontal shift (and its weight) that restores `amount` of one stroke's lost thickness. */
+  function strokeShift(pr, k, amount, maxT) {
+    if (!pr || !isFinite(pr.t)) return { a: 0, w: 0 };
+    const fx = pr.n.x / k;
+    const len = Math.hypot(fx, pr.n.y);
+    const f = 1 / len;          // thickness factor of this stroke after squeezing
+    const nx = fx / len;        // x part of the squeezed stroke's normal
+    const w = Math.abs(nx);
+    if (w < 0.15) return { a: 0, w };
+    const t = Math.min(pr.t, maxT);
+    let p = (amount * (t - t * f)) / 2; // per side
+    // Keep the white space next to this stroke at least half its squeezed width.
+    if (isFinite(pr.g)) p = Math.min(p, (pr.g * f) / 4);
+    return { a: (Math.sign(nx) * p) / w, w };
+  }
+
+  /** Squeeze by k around x0, then move points so strokes regain `amount` of lost weight. */
+  function squeezeRestore(cmds, an, k, x0, amount, maxT) {
+    const out = mapCommands(cmds, (x) => (x - x0) * k, false);
+    if (amount <= 0) return out;
+    const shiftOf = (pr) => strokeShift(pr, k, amount, maxT);
+    for (const ct of an.contours) {
+      if (ct.skip) continue;
+      const shifts = ct.on.map((pt) => {
+        if (pt.probe) return shiftOf(pt.probe).a;
+        let sum = 0, wsum = 0;
+        for (const sg of [pt.segIn, pt.segOut]) {
+          if (!sg) continue;
+          const r = shiftOf(sg.probe);
+          sum += r.a * r.w;
+          wsum += r.w;
+        }
+        return wsum ? sum / wsum : 0;
+      });
+      ct.on.forEach((pt, idx) => { for (const ci of pt.refs) out[ci].x += shifts[idx]; });
+      for (const sg of ct.segs) {
+        if (sg.ci < 0) continue;
+        const c = out[sg.ci];
+        if (sg.type === 'Q') c.x1 += (shifts[sg.i] + shifts[sg.j]) / 2;
+        else if (sg.type === 'C') { c.x1 += shifts[sg.i]; c.x2 += shifts[sg.j]; }
+      }
     }
     return out;
   }
@@ -421,8 +515,9 @@
    * @param {Array} cmds   original path commands
    * @param {number} aw    original advance width
    * @param {number} cell  target advance width (font units)
-   * @param {object} s     { squeeze: bool, keepWeight: bool, margin: 0..0.3, center: 'advance'|'ink' }
-   * @param {number} stem  vertical stem width of this glyph's kind (for keepWeight)
+   * @param {object} s     { squeeze: bool, weight: 0..1, margin: 0..0.3, center: 'advance'|'ink' }
+   *                       weight = share of lost stroke thickness to restore after squeezing
+   * @param {number} stem  vertical stem width of this glyph's kind (caps the restoration)
    * @returns {{commands, advanceWidth, kind, scale}}
    *   kind: empty | mark | fit | squeezed | overflow
    */
@@ -445,28 +540,31 @@
 
     if (s.squeeze && ink > maxInk) {
       const left = (cell - maxInk) / 2;
-      // Keep stem weight: squeeze by k, then thicken sideways by what the stems lost,
-      // stem * (1 - k). Total width k * ink + stem * (1 - k) must equal maxInk.
-      if (s.keepWeight && stem > 0 && ink > stem && maxInk > stem) {
-        let k = (maxInk - stem) / (ink - stem);
-        let strength = stem * (1 - k);
-        // Thickening eats into counters. Keep each counter at least half its squeezed width
-        // (k * gap - strength >= k * gap / 2); heavy weights get less compensation instead.
-        const gap = narrowestCounter(cmds, bb);
-        if (gap > 0 && strength > 0.5 * k * gap) {
-          k = maxInk / (ink + 0.5 * gap);
-          strength = Math.max(0, maxInk - k * ink);
+      // Restore stroke weight: squeeze, then thicken each stroke by a share of what it lost.
+      // The extra width depends on k, so search for the k that lands on maxInk.
+      const amount = s.weight === undefined ? (s.keepWeight ? 1 : 0) : s.weight;
+      if (amount > 0 && stem > 0) {
+        const an = analyzeStrokes(cmds);
+        const maxT = stem * 1.3;
+        let k = maxInk / ink;
+        let shape = null;
+        let width = 0;
+        for (let iter = 0; iter < 6; iter++) {
+          shape = squeezeRestore(cmds, an, k, bb.xMin, amount, maxT);
+          const b = bboxOf(shape);
+          width = b.xMax - b.xMin;
+          if (Math.abs(width - maxInk) < 0.5) break;
+          k *= maxInk / width;
         }
-        const squeezed = mapCommands(cmds, (x) => (x - bb.xMin) * k, false);
-        const bold = emboldenX(squeezed, strength);
-        const bb2 = bboxOf(bold);
-        const dx = (cell - (bb2.xMax - bb2.xMin)) / 2 - bb2.xMin;
-        return {
-          commands: mapCommands(bold, (x) => x + dx),
-          advanceWidth: cell,
-          kind: 'squeezed',
-          scale: k,
-        };
+        let b = bboxOf(shape);
+        if (width > maxInk + 0.5) {
+          // Still a little wide after the search: finish with a tiny plain squeeze.
+          const f = maxInk / width;
+          shape = mapCommands(shape, (x) => b.xMin + (x - b.xMin) * f, false);
+          b = bboxOf(shape);
+        }
+        const dx = (cell - (b.xMax - b.xMin)) / 2 - b.xMin;
+        return { commands: mapCommands(shape, (x) => x + dx), advanceWidth: cell, kind: 'squeezed', scale: k };
       }
       const k = maxInk / ink;
       return {
@@ -770,7 +868,7 @@
       `- Every glyph's advance width set to ${pct}% of the em (one shared cell for all styles).`,
       `- Glyphs centered by ${settings.center === 'ink' ? 'their outline bounding box' : 'their original advance width'}.`,
       settings.squeeze
-        ? `- Glyphs wider than the cell (minus a ${Math.round(settings.margin * 100)}% margin) squeezed horizontally${settings.keepWeight ? ', then thickened sideways to keep their stem weight' : ''}.`
+        ? `- Glyphs wider than the cell (minus a ${Math.round(settings.margin * 100)}% margin) squeezed horizontally${settings.weight > 0 ? `, then each stroke given back ${Math.round(settings.weight * 100)}% of the thickness it lost` : ''}.`
         : '- Wide glyphs left as drawn (they may overflow their cell).',
       '- Zero-width combining marks kept zero-width.',
       '- Kerning removed. post.isFixedPitch = 1, OS/2 PANOSE proportion = monospaced.',
@@ -796,7 +894,7 @@
     bboxOf,
     fitGlyph,
     measureStems,
-    emboldenX,
+    analyzeStrokes,
     makePreviewer,
     report,
     removeLigatureFeatures,

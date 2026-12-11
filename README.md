@@ -21,7 +21,7 @@ The derivative keeps the original copyright notice, stays under the OFL, and shi
 ## What changes in the font
 
 - Every glyph gets the same advance width (the same width for every style, so the family stays aligned) and is centered in its cell, either by its original advance width or by its outline.
-- Glyphs wider than the cell can be squeezed horizontally (on by default). With "Keep stem weight" (also on by default), squeezed glyphs are then thickened sideways by the stem width they lost, so `m` and `w` keep the same stem weight as `n`. The stem width is measured from `n` (lowercase) and `H` (capitals). In very heavy weights the compensation is reduced so counters stay open.
+- Glyphs wider than the cell can be squeezed horizontally (on by default). Squeezing thins strokes by different amounts depending on direction: vertical stems lose the most, diagonals less, horizontal bars nothing. "Restore stroke weight" (default 60%) measures each stroke of the original outline and moves it sideways to give back that share of what it lost, so thick and thin strokes keep their contrast. White space next to a stroke never shrinks below half its squeezed width. 100% matches the original stroke widths, but letters with many strokes (m, M, W) then look darker than their neighbors.
 - Zero-width combining marks stay zero-width.
 - Kerning and other GPOS positioning are removed. Ligature features (`liga`, `dlig`, `clig`, `hlig`) are removed by default. Other substitution features (small caps, figure styles, stylistic sets) are kept when opentype.js can write them back.
 - `post.isFixedPitch` is set, the OS/2 PANOSE proportion is set to monospaced, and `xAvgCharWidth` matches the cell.
@@ -31,7 +31,7 @@ The derivative keeps the original copyright notice, stays under the OFL, and shi
 ## Known limitations
 
 - Narrow glyphs (i, l, j, r, f, t, 1, punctuation) float in wide cells. Optional serifs are planned.
-- Wide glyphs (m, w, M, W, @) either overflow or get squeezed. Stem compensation keeps their weight right, but their counters get narrow, and diagonals in `W` and `M` stay a little light.
+- Wide glyphs (m, w, M, W, @) either overflow or get squeezed. Restoring stroke weight evens out their color, but their counters stay narrow.
 - GPOS mark positioning is lost, so stacked accents fall back to their default positions.
 
 ## Development

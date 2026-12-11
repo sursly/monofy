@@ -120,7 +120,7 @@
     return {
       cellRatio: state.cellPct / 100,
       squeeze: $('squeeze').checked,
-      keepWeight: $('keep-weight').checked,
+      weight: Number($('weight').value) / 100,
       margin: Number($('margin').value) / 100,
       center: document.querySelector('input[name=center]:checked').value,
       removeLigatures: $('ligatures').checked,
@@ -219,11 +219,7 @@
     $('margin-value').textContent = `${$('margin').value}%`;
     $('margin-field').hidden = !$('squeeze').checked;
     $('weight-field').hidden = !$('squeeze').checked;
-    const shown = fonts[state.styleIndex] || fonts[0];
-    if (shown) {
-      const st = shown.entry.stems;
-      $('weight-hint').textContent = `Thickens squeezed letters sideways so their stems match the rest of the font (measured in ${shown.entry.style}: ${Math.round(st.lower)} units lowercase, ${Math.round(st.upper)} capitals). Very heavy weights get partial compensation so counters stay open.`;
-    }
+    $('weight-value').textContent = `${$('weight').value}%`;
   }
 
   function renderStyleSelect() {
@@ -575,7 +571,7 @@
       renderWidth();
       schedulePreview();
     });
-    for (const id of ['squeeze', 'keep-weight', 'margin', 'ligatures']) {
+    for (const id of ['squeeze', 'weight', 'margin', 'ligatures']) {
       $(id).addEventListener('input', () => { renderWidth(); schedulePreview(); });
     }
     document.querySelectorAll('input[name=center]').forEach((r) => r.addEventListener('change', schedulePreview));
