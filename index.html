@@ -143,8 +143,7 @@
   .toolbar { display: flex; gap: 14px; flex-wrap: wrap; align-items: center; }
   .toolbar .grow { flex: 1; min-width: 160px; }
   .toolbar label.inline { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
-  .panes { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
-  @media (max-width: 1300px) { .panes { grid-template-columns: 1fr; } }
+  .panes { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; }
   .pane { min-width: 0; }
   .pane h3 { font-size: 13px; margin: 0 0 8px; font-weight: 600; display: flex; justify-content: space-between; gap: 8px; }
   .pane h3 span { color: var(--muted); font-weight: 400; }
