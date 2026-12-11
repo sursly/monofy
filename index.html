@@ -140,6 +140,15 @@
   button.secondary { background: transparent; border-color: var(--line); color: var(--ink); padding: 4px 10px; font-weight: 500; font-size: 12.5px; }
   .chips { font-family: var(--mono); font-size: 13px; word-break: break-all; }
   main { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+  /* Side-by-side layout: keep the preview in view while the settings column scrolls.
+     If the preview is taller than the window, it scrolls on its own. */
+  @media (min-width: 901px) {
+    main {
+      position: sticky; top: 20px;
+      max-height: calc(100vh - 40px); overflow-y: auto;
+      overscroll-behavior: contain;
+    }
+  }
   .toolbar { display: flex; gap: 14px; flex-wrap: wrap; align-items: center; }
   .toolbar .grow { flex: 1; min-width: 160px; }
   .toolbar label.inline { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
