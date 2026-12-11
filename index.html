@@ -7,7 +7,7 @@
 <meta name="description" content="Turn proportional OFL fonts into monospaced ones, right in your browser. Nothing is uploaded.">
 <style>
   :root {
-    --bg: #f6f5f2;
+    --bg: #ffffff;
     --panel: #ffffff;
     --ink: #1c1b19;
     --muted: #6b6862;
@@ -46,11 +46,12 @@
     }
   }
   * { box-sizing: border-box; }
+  button, input, select, textarea { font-family: inherit; }
   html, body { margin: 0; }
   body {
     background: var(--bg);
     color: var(--ink);
-    font: 14px/1.45 var(--sans);
+    font: 12px/1.5 var(--mono);
   }
   a { color: var(--accent); }
   header {
@@ -58,7 +59,7 @@
     padding: 18px 24px 14px;
     border-bottom: 1px solid var(--line);
   }
-  header h1 { font-size: 20px; margin: 0; letter-spacing: -0.01em; }
+  header h1 { font-size: 12px; margin: 0; }
   header p { margin: 0; color: var(--muted); }
   header .spacer { flex: 1; }
   .layout {
@@ -98,18 +99,18 @@
     padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px;
   }
   .files .name { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .files .meta { grid-column: 1 / -1; color: var(--muted); font-size: 12.5px; }
+  .files .meta { grid-column: 1 / -1; color: var(--muted); font-size: 12px; }
   .files button.x {
     border: 0; background: none; color: var(--muted); cursor: pointer; font-size: 16px; line-height: 1; padding: 2px 4px;
   }
   .badge {
-    display: inline-block; font-size: 11.5px; font-weight: 600; padding: 1px 7px; border-radius: 999px;
+    display: inline-block; font-size: 12px; font-weight: 600; padding: 1px 7px; border-radius: 999px;
     border: 1px solid currentColor; white-space: nowrap;
   }
   .badge.ok { color: var(--ok); }
   .badge.warn { color: var(--warn); }
   .badge.bad { color: var(--bad); }
-  .msg { margin: 10px 0 0; font-size: 13px; }
+  .msg { margin: 10px 0 0; font-size: 12px; }
   .msg.warn { color: var(--warn); }
   .msg.bad { color: var(--bad); }
   .msg.ok { color: var(--ok); }
@@ -118,27 +119,27 @@
   .row { display: flex; align-items: center; gap: 10px; }
   .row + .row, .field + .field { margin-top: 12px; }
   .field .head { display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 4px; }
-  .field .value { font-family: var(--mono); font-size: 12.5px; color: var(--muted); }
+  .field .value { font-family: var(--mono); font-size: 12px; color: var(--muted); }
   input[type=range] { width: 100%; accent-color: var(--accent); }
   input[type=checkbox], input[type=radio] { accent-color: var(--accent); }
   input[type=text], select, textarea {
     width: 100%; font: inherit; color: inherit; background: var(--bg);
     border: 1px solid var(--line); border-radius: 7px; padding: 7px 9px;
   }
-  textarea { font-family: var(--mono); font-size: 13px; resize: vertical; min-height: 70px; }
+  textarea { font-family: var(--mono); font-size: 12px; resize: vertical; min-height: 70px; }
   input[type=text]:focus, select:focus, textarea:focus { outline: 2px solid var(--accent); outline-offset: -1px; }
   .seg { display: inline-flex; border: 1px solid var(--line); border-radius: 7px; overflow: hidden; }
-  .seg label { padding: 4px 10px; cursor: pointer; font-size: 13px; }
+  .seg label { padding: 4px 10px; cursor: pointer; font-size: 12px; }
   .seg input { display: none; }
   .seg label:has(input:checked) { background: var(--accent); color: var(--accent-ink); }
-  .hint { color: var(--muted); font-size: 12.5px; margin: 4px 0 0; }
+  .hint { color: var(--muted); font-size: 12px; margin: 4px 0 0; }
   button.primary, button.secondary {
     font: inherit; font-weight: 600; border-radius: 8px; padding: 9px 14px; cursor: pointer; border: 1px solid transparent;
   }
   button.primary { background: var(--accent); color: var(--accent-ink); width: 100%; }
   button.primary:disabled { opacity: .45; cursor: not-allowed; }
-  button.secondary { background: transparent; border-color: var(--line); color: var(--ink); padding: 4px 10px; font-weight: 500; font-size: 12.5px; }
-  .chips { font-family: var(--mono); font-size: 13px; word-break: break-all; }
+  button.secondary { background: transparent; border-color: var(--line); color: var(--ink); padding: 4px 10px; font-weight: 500; font-size: 12px; }
+  .chips { font-family: var(--mono); font-size: 12px; word-break: break-all; }
   main { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
   /* Side-by-side layout: keep the preview in view while the settings column scrolls.
      If the preview is taller than the window, it scrolls on its own. */
@@ -154,7 +155,7 @@
   .toolbar label.inline { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
   .panes { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; }
   .pane { min-width: 0; }
-  .pane h3 { font-size: 13px; margin: 0 0 8px; font-weight: 600; display: flex; justify-content: space-between; gap: 8px; }
+  .pane h3 { font-size: 12px; margin: 0 0 8px; font-weight: 600; display: flex; justify-content: space-between; gap: 8px; }
   .pane h3 span { color: var(--muted); font-weight: 400; }
   .canvas-wrap { overflow-x: auto; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); }
   canvas { display: block; }
@@ -162,25 +163,25 @@
     color: var(--muted); text-align: center; padding: 70px 20px;
     border: 1px dashed var(--line); border-radius: var(--radius);
   }
-  .pane-tools { display: flex; gap: 6px 18px; flex-wrap: wrap; align-items: center; margin: 0 0 8px; font-size: 13px; }
+  .pane-tools { display: flex; gap: 6px 18px; flex-wrap: wrap; align-items: center; margin: 0 0 8px; font-size: 12px; }
   .pane-tools label.inline { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; cursor: pointer; }
-  .legend { display: flex; gap: 6px 16px; color: var(--muted); font-size: 12.5px; flex-wrap: wrap; align-items: center; margin: 0 0 8px; }
+  .legend { display: flex; gap: 6px 16px; color: var(--muted); font-size: 12px; flex-wrap: wrap; align-items: center; margin: 0 0 8px; }
   .legend .key {
     display: inline-block; padding: 1px 8px; border-radius: 4px; font-weight: 600; margin-right: 4px;
   }
   .legend .key.squeezed { background: var(--squeeze-fill); color: var(--warn); }
   .legend .key.overflow { background: var(--overflow-fill); color: var(--bad); }
-  .results { list-style: none; padding: 0; margin: 10px 0 0; font-size: 13px; }
+  .results { list-style: none; padding: 0; margin: 10px 0 0; font-size: 12px; }
   .results li { padding: 6px 0; border-top: 1px solid var(--line); }
   .results .sample { font-size: 22px; line-height: 1.3; white-space: pre; overflow: hidden; text-overflow: ellipsis; }
   .results .note { color: var(--muted); font-size: 12px; }
-  .bars-table { border-collapse: collapse; width: 100%; margin: 12px 0 4px; font-size: 13px; }
+  .bars-table { border-collapse: collapse; width: 100%; margin: 12px 0 4px; font-size: 12px; }
   .bars-table th { text-align: left; font-weight: 600; color: var(--muted); font-size: 12px; padding: 0 0 4px; }
   .bars-table td { padding: 3px 0; border-top: 1px solid var(--line); }
-  .bars-table td.g { font-family: var(--mono); font-size: 15px; width: 32px; }
+  .bars-table td.g { font-family: var(--mono); font-size: 12px; width: 32px; }
   .bars-table td.na { color: var(--muted); }
   .bars-table label { display: inline-flex; align-items: center; gap: 5px; cursor: pointer; }
-  footer { color: var(--muted); font-size: 12.5px; padding: 0 24px 30px; }
+  footer { color: var(--muted); font-size: 12px; padding: 0 24px 30px; }
   details summary { cursor: pointer; color: var(--muted); }
   details p { margin: 8px 0; }
   [hidden] { display: none !important; }
