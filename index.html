@@ -213,7 +213,11 @@
       </div>
       <div class="field">
         <label class="row"><input type="checkbox" id="squeeze" checked> Squeeze glyphs wider than the cell</label>
-        <p class="hint">Fixes overlap, but squeezed letters (m, w, M, W, @) get thinner stems than their neighbors.</p>
+        <p class="hint">Fixes overlap for wide letters such as m, w, M, W and @.</p>
+      </div>
+      <div class="field" id="weight-field">
+        <label class="row"><input type="checkbox" id="keep-weight" checked> Keep stem weight</label>
+        <p class="hint" id="weight-hint">Thickens squeezed letters sideways so their stems match the rest of the font. Turn off to see a plain squeeze.</p>
       </div>
       <div class="field" id="margin-field">
         <div class="head">

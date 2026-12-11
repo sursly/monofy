@@ -21,7 +21,7 @@ The derivative keeps the original copyright notice, stays under the OFL, and shi
 ## What changes in the font
 
 - Every glyph gets the same advance width (the same width for every style, so the family stays aligned) and is centered in its cell, either by its original advance width or by its outline.
-- Glyphs wider than the cell can be squeezed horizontally (on by default). This makes their vertical stems thinner than in neighboring letters.
+- Glyphs wider than the cell can be squeezed horizontally (on by default). With "Keep stem weight" (also on by default), squeezed glyphs are then thickened sideways by the stem width they lost, so `m` and `w` keep the same stem weight as `n`. The stem width is measured from `n` (lowercase) and `H` (capitals). In very heavy weights the compensation is reduced so counters stay open.
 - Zero-width combining marks stay zero-width.
 - Kerning and other GPOS positioning are removed. Ligature features (`liga`, `dlig`, `clig`, `hlig`) are removed by default. Other substitution features (small caps, figure styles, stylistic sets) are kept when opentype.js can write them back.
 - `post.isFixedPitch` is set, the OS/2 PANOSE proportion is set to monospaced, and `xAvgCharWidth` matches the cell.
@@ -31,7 +31,7 @@ The derivative keeps the original copyright notice, stays under the OFL, and shi
 ## Known limitations
 
 - Narrow glyphs (i, l, j, r, f, t, 1, punctuation) float in wide cells. Optional serifs are planned.
-- Wide glyphs (m, w, M, W, @) either overflow or get squeezed.
+- Wide glyphs (m, w, M, W, @) either overflow or get squeezed. Stem compensation keeps their weight right, but their counters get narrow, and diagonals in `W` and `M` stay a little light.
 - GPOS mark positioning is lost, so stacked accents fall back to their default positions.
 
 ## Development

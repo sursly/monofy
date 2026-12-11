@@ -215,6 +215,7 @@
       isVariable: !!font.tables.fvar,
       unitsPerEm: font.unitsPerEm,
       avgWidth: averageWidth(font),
+      stems: measureStems(font),
       weightClass: os2.usWeightClass || 400,
       isItalic: !!(os2.fsSelection & 1) || (font.tables.post && font.tables.post.italicAngle < 0),
       numGlyphs: font.glyphs.length,
@@ -243,14 +244,176 @@
     return { xMin, yMin, xMax, yMax };
   }
 
-  function mapCommands(cmds, fx) {
+  function mapCommands(cmds, fx, round = true) {
+    const r = round ? Math.round : (v) => v;
     return cmds.map((c) => {
       const o = { type: c.type };
-      if (c.type !== 'Z') { o.x = Math.round(fx(c.x)); o.y = Math.round(c.y); }
-      if (c.type === 'Q' || c.type === 'C') { o.x1 = Math.round(fx(c.x1)); o.y1 = Math.round(c.y1); }
-      if (c.type === 'C') { o.x2 = Math.round(fx(c.x2)); o.y2 = Math.round(c.y2); }
+      if (c.type !== 'Z') { o.x = r(fx(c.x)); o.y = r(c.y); }
+      if (c.type === 'Q' || c.type === 'C') { o.x1 = r(fx(c.x1)); o.y1 = r(c.y1); }
+      if (c.type === 'C') { o.x2 = r(fx(c.x2)); o.y2 = r(c.y2); }
       return o;
     });
+  }
+
+  // ---------------------------------------------------------------------------
+  // Stem measurement and horizontal emboldening (for weight-preserving squeeze)
+
+  /** Points of each contour, curves sampled, for scanline tests. */
+  function flatten(cmds, steps = 12) {
+    const contours = [];
+    let cur = null;
+    let px = 0, py = 0;
+    for (const c of cmds) {
+      if (c.type === 'M') { cur = [[c.x, c.y]]; contours.push(cur); px = c.x; py = c.y; continue; }
+      if (!cur) continue;
+      if (c.type === 'L') cur.push([c.x, c.y]);
+      else if (c.type === 'Q') {
+        for (let i = 1; i <= steps; i++) {
+          const t = i / steps, u = 1 - t;
+          cur.push([u * u * px + 2 * u * t * c.x1 + t * t * c.x, u * u * py + 2 * u * t * c.y1 + t * t * c.y]);
+        }
+      } else if (c.type === 'C') {
+        for (let i = 1; i <= steps; i++) {
+          const t = i / steps, u = 1 - t;
+          cur.push([
+            u * u * u * px + 3 * u * u * t * c.x1 + 3 * u * t * t * c.x2 + t * t * t * c.x,
+            u * u * u * py + 3 * u * u * t * c.y1 + 3 * u * t * t * c.y2 + t * t * t * c.y,
+          ]);
+        }
+      }
+      if (c.type !== 'Z') { px = c.x; py = c.y; }
+    }
+    return contours;
+  }
+
+  /** Sorted x positions where a horizontal line at y crosses the outline. */
+  function scanline(cmds, y) {
+    const xs = [];
+    for (const pts of flatten(cmds)) {
+      for (let i = 0; i < pts.length; i++) {
+        const [x0, y0] = pts[i];
+        const [x1, y1] = pts[(i + 1) % pts.length];
+        if ((y0 <= y && y1 > y) || (y1 <= y && y0 > y)) xs.push(x0 + ((y - y0) / (y1 - y0)) * (x1 - x0));
+      }
+    }
+    return xs.sort((a, b) => a - b);
+  }
+
+  /** Width of the first (left) stem of a glyph, measured at height y. */
+  function firstStem(font, ch, y) {
+    const g = font.charToGlyph(ch);
+    if (!g || g.index === 0) return 0;
+    const xs = scanline(g.path.commands, y);
+    return xs.length >= 2 ? xs[1] - xs[0] : 0;
+  }
+
+  /**
+   * Vertical stem widths: lowercase from "n" (or "l"), uppercase from "H" (or "I").
+   * Measured below the middle so crossbars and arches don't get in the way.
+   */
+  function measureStems(font) {
+    const os2 = font.tables.os2 || {};
+    const bbY = (ch) => { const g = font.charToGlyph(ch); const b = g && g.index ? bboxOf(g.path.commands) : null; return b ? b.yMax : 0; };
+    const xHeight = os2.sxHeight || bbY('x') || font.unitsPerEm * 0.5;
+    const capHeight = os2.sCapHeight || bbY('H') || font.unitsPerEm * 0.7;
+    const lower = firstStem(font, 'n', xHeight * 0.4) || firstStem(font, 'l', xHeight * 0.4);
+    const upper = firstStem(font, 'H', capHeight * 0.3) || firstStem(font, 'I', capHeight * 0.3);
+    const fallback = font.unitsPerEm * 0.08;
+    return { lower: lower || upper || fallback, upper: upper || lower || fallback };
+  }
+
+  /** Narrowest white gap between two ink runs, at 40% of the glyph's height (0 if none). */
+  function narrowestCounter(cmds, bb) {
+    const xs = scanline(cmds, bb.yMin + (bb.yMax - bb.yMin) * 0.4);
+    let min = 0;
+    for (let i = 2; i + 1 < xs.length; i += 2) {
+      const gap = xs[i] - xs[i - 1];
+      if (gap > 0 && (!min || gap < min)) min = gap;
+    }
+    return min;
+  }
+
+  /** Which stem width applies to a glyph: uppercase letters use the "H" stem. */
+  function stemFor(stems, glyph) {
+    const u = glyph && glyph.unicode;
+    if (u === undefined || !stems) return stems ? stems.lower : 0;
+    const ch = String.fromCodePoint(u);
+    return ch !== ch.toLowerCase() && ch === ch.toUpperCase() ? stems.upper : stems.lower;
+  }
+
+  /**
+   * Make an outline wider by `strength` font units on the x axis only (vertical strokes get
+   * thicker, horizontal strokes don't). A port of FreeType's FT_Outline_EmboldenXY with
+   * ystrength = 0: every point moves along the bisector of its two neighbouring edges.
+   * The left edge stays put and the right edge moves right by `strength`.
+   */
+  function emboldenX(cmds, strength) {
+    const out = cmds.map((c) => Object.assign({}, c));
+    const contours = [];
+    let cur = null;
+    for (const c of out) {
+      if (c.type === 'M') { cur = [[c, 'x', 'y']]; contours.push(cur); }
+      else if (!cur) continue;
+      else if (c.type === 'L') cur.push([c, 'x', 'y']);
+      else if (c.type === 'Q') cur.push([c, 'x1', 'y1'], [c, 'x', 'y']);
+      else if (c.type === 'C') cur.push([c, 'x1', 'y1'], [c, 'x2', 'y2'], [c, 'x', 'y']);
+    }
+    // Outline direction: clockwise outer contours ("TrueType" orientation) have negative area.
+    let area = 0;
+    for (const pts of contours) {
+      for (let i = 0; i < pts.length; i++) {
+        const [a, ax, ay] = pts[i];
+        const [b, bx, by] = pts[(i + 1) % pts.length];
+        area += a[ax] * b[by] - b[bx] * a[ay];
+      }
+    }
+    const tt = area < 0;
+    const xs = strength / 2;
+
+    for (const pts of contours) {
+      const n = pts.length;
+      if (n < 2) continue;
+      const P = pts.map(([c, kx, ky]) => ({ x: c[kx], y: c[ky] }));
+      const NX = P.map((p) => p.x);
+      const next = (v) => (v < n - 1 ? v + 1 : 0);
+      let inX = 0, inY = 0, lIn = 0;
+      let ancX = 0, ancY = 0, lAnc = 0;
+      let i = n - 1, j = 0, k = -1;
+      while (j !== i && i !== k) {
+        let outX, outY, lOut;
+        if (j !== k) {
+          outX = P[j].x - P[i].x;
+          outY = P[j].y - P[i].y;
+          lOut = Math.hypot(outX, outY);
+          if (lOut === 0) { j = next(j); continue; }
+          outX /= lOut;
+          outY /= lOut;
+        } else {
+          outX = ancX; outY = ancY; lOut = lAnc;
+        }
+        if (lIn !== 0) {
+          if (k < 0) { k = i; ancX = inX; ancY = inY; lAnc = lIn; }
+          let d = inX * outX + inY * outY;
+          let sx = 0;
+          if (d > -0.9375) { // skip turns sharper than ~160 degrees
+            d += 1;
+            sx = inY + outY;
+            if (tt) sx = -sx;
+            let q = outX * inY - outY * inX;
+            if (tt) q = -q;
+            const l = Math.min(lIn, lOut);
+            sx = xs * q <= l * d ? (sx * xs) / d : (sx * l) / q;
+          }
+          for (; i !== j; i = next(i)) NX[i] = P[i].x + xs + sx;
+        } else {
+          i = j;
+        }
+        inX = outX; inY = outY; lIn = lOut;
+        j = next(j);
+      }
+      pts.forEach(([c, kx], idx) => { c[kx] = NX[idx]; });
+    }
+    return out;
   }
 
   /**
@@ -258,11 +421,12 @@
    * @param {Array} cmds   original path commands
    * @param {number} aw    original advance width
    * @param {number} cell  target advance width (font units)
-   * @param {object} s     { squeeze: bool, margin: 0..0.3, center: 'advance'|'ink' }
+   * @param {object} s     { squeeze: bool, keepWeight: bool, margin: 0..0.3, center: 'advance'|'ink' }
+   * @param {number} stem  vertical stem width of this glyph's kind (for keepWeight)
    * @returns {{commands, advanceWidth, kind, scale}}
    *   kind: empty | mark | fit | squeezed | overflow
    */
-  function fitGlyph(cmds, aw, cell, s) {
+  function fitGlyph(cmds, aw, cell, s, stem = 0) {
     const bb = bboxOf(cmds);
     if (!bb) {
       return { commands: [], advanceWidth: aw === 0 ? 0 : cell, kind: 'empty', scale: 1 };
@@ -280,8 +444,31 @@
     const inkCenter = (x) => x + (cell - ink) / 2 - bb.xMin;
 
     if (s.squeeze && ink > maxInk) {
-      const k = maxInk / ink;
       const left = (cell - maxInk) / 2;
+      // Keep stem weight: squeeze by k, then thicken sideways by what the stems lost,
+      // stem * (1 - k). Total width k * ink + stem * (1 - k) must equal maxInk.
+      if (s.keepWeight && stem > 0 && ink > stem && maxInk > stem) {
+        let k = (maxInk - stem) / (ink - stem);
+        let strength = stem * (1 - k);
+        // Thickening eats into counters. Keep each counter at least half its squeezed width
+        // (k * gap - strength >= k * gap / 2); heavy weights get less compensation instead.
+        const gap = narrowestCounter(cmds, bb);
+        if (gap > 0 && strength > 0.5 * k * gap) {
+          k = maxInk / (ink + 0.5 * gap);
+          strength = Math.max(0, maxInk - k * ink);
+        }
+        const squeezed = mapCommands(cmds, (x) => (x - bb.xMin) * k, false);
+        const bold = emboldenX(squeezed, strength);
+        const bb2 = bboxOf(bold);
+        const dx = (cell - (bb2.xMax - bb2.xMin)) / 2 - bb2.xMin;
+        return {
+          commands: mapCommands(bold, (x) => x + dx),
+          advanceWidth: cell,
+          kind: 'squeezed',
+          scale: k,
+        };
+      }
+      const k = maxInk / ink;
       return {
         commands: mapCommands(cmds, (x) => (x - bb.xMin) * k + left),
         advanceWidth: cell,
@@ -313,7 +500,7 @@
         orig = { cmds: g.path.commands.map((c) => Object.assign({}, c)), aw: g.advanceWidth || 0 };
         cache.set(g.index, orig);
       }
-      return Object.assign({ glyph: g }, fitGlyph(orig.cmds, orig.aw, cell, s));
+      return Object.assign({ glyph: g }, fitGlyph(orig.cmds, orig.aw, cell, s, stemFor(entry.stems, g)));
     };
   }
 
@@ -457,7 +644,7 @@
     let squeezed = 0;
     for (let i = 0; i < font.glyphs.length; i++) {
       const g = font.glyphs.get(i);
-      const r = fitGlyph(originals[i].cmds, originals[i].aw, cell, settings);
+      const r = fitGlyph(originals[i].cmds, originals[i].aw, cell, settings, stemFor(entry.stems, g));
       const path = new opentype.Path();
       path.commands = r.commands;
       g.path = path;
@@ -583,7 +770,7 @@
       `- Every glyph's advance width set to ${pct}% of the em (one shared cell for all styles).`,
       `- Glyphs centered by ${settings.center === 'ink' ? 'their outline bounding box' : 'their original advance width'}.`,
       settings.squeeze
-        ? `- Glyphs wider than the cell (minus a ${Math.round(settings.margin * 100)}% margin) squeezed horizontally.`
+        ? `- Glyphs wider than the cell (minus a ${Math.round(settings.margin * 100)}% margin) squeezed horizontally${settings.keepWeight ? ', then thickened sideways to keep their stem weight' : ''}.`
         : '- Wide glyphs left as drawn (they may overflow their cell).',
       '- Zero-width combining marks kept zero-width.',
       '- Kerning removed. post.isFixedPitch = 1, OS/2 PANOSE proportion = monospaced.',
@@ -608,6 +795,8 @@
     averageWidth,
     bboxOf,
     fitGlyph,
+    measureStems,
+    emboldenX,
     makePreviewer,
     report,
     removeLigatureFeatures,
