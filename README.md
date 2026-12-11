@@ -5,7 +5,7 @@ Make a monospaced version of a proportional font released under the [SIL Open Fo
 ## Using it
 
 1. Drop the static `.otf` / `.ttf` files of one family (all the weights you want) onto the page, plus the family's `OFL.txt` if you have it.
-2. Pick a cell width with the slider, and choose which narrow letters get serif bars. It starts at the font's average width; the preview shows the original next to the monospaced result, with a grid of cells. Squeezed glyphs are tinted amber and glyphs that overflow their cell are tinted red.
+2. Pick a cell width with the slider, and choose which narrow letters get serif bars. It starts at the font's average width, or wider if that would squeeze `n` in any of the weights you loaded: condensed fonts often have an `n` wider than their average glyph, and squeezing the most common letters makes text dark and crowded. The slider's range follows the fonts you load (from about 0.6× to 1.6× their average width), so condensed fonts can go narrow and wide fonts can go wide. The preview shows the original above the monospaced result, with a grid of cells. Squeezed glyphs are tinted amber and glyphs that overflow their cell are tinted red.
 3. Enter a name for the new family and download the zip. It holds one `.otf` per style, `OFL.txt`, and a `FONTLOG.txt` that lists what was changed.
 
 ## License checks
