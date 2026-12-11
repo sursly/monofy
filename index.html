@@ -1,0 +1,374 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Monofy: make a monospaced version of an OFL font</title>
+<meta name="description" content="Turn proportional OFL fonts into monospaced ones, right in your browser. Nothing is uploaded.">
+<style>
+  :root {
+    --bg: #f6f5f2;
+    --panel: #ffffff;
+    --ink: #1c1b19;
+    --muted: #6b6862;
+    --line: #e2dfd8;
+    --accent: #2f5bd3;
+    --accent-ink: #ffffff;
+    --ok: #1f7a4a;
+    --warn: #a35f00;
+    --bad: #b3261e;
+    --grid: rgba(47, 91, 211, 0.35);
+    --grid-strong: rgba(47, 91, 211, 0.45);
+    --squeeze-fill: rgba(214, 140, 0, 0.12);
+    --overflow-fill: rgba(179, 38, 30, 0.14);
+    --glyph: #1c1b19;
+    --radius: 10px;
+    --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    --sans: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #151514;
+      --panel: #1e1e1c;
+      --ink: #ecebe7;
+      --muted: #9c9992;
+      --line: #34332f;
+      --accent: #7c9cff;
+      --accent-ink: #10131c;
+      --ok: #5cc28c;
+      --warn: #f0a830;
+      --bad: #ff7b72;
+      --grid: rgba(124, 156, 255, 0.35);
+      --grid-strong: rgba(124, 156, 255, 0.5);
+      --squeeze-fill: rgba(240, 168, 48, 0.14);
+      --overflow-fill: rgba(255, 123, 114, 0.16);
+      --glyph: #ecebe7;
+    }
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; }
+  body {
+    background: var(--bg);
+    color: var(--ink);
+    font: 14px/1.45 var(--sans);
+  }
+  a { color: var(--accent); }
+  header {
+    display: flex; align-items: baseline; gap: 16px; flex-wrap: wrap;
+    padding: 18px 24px 14px;
+    border-bottom: 1px solid var(--line);
+  }
+  header h1 { font-size: 20px; margin: 0; letter-spacing: -0.01em; }
+  header p { margin: 0; color: var(--muted); }
+  header .spacer { flex: 1; }
+  .layout {
+    display: grid;
+    grid-template-columns: 360px minmax(0, 1fr);
+    gap: 20px;
+    padding: 20px 24px 40px;
+    align-items: start;
+  }
+  @media (max-width: 900px) { .layout { grid-template-columns: minmax(0, 1fr); } }
+  aside { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+  .card {
+    background: var(--panel);
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+    padding: 16px;
+  }
+  .card h2 {
+    font-size: 12px; font-weight: 650; text-transform: uppercase; letter-spacing: 0.06em;
+    color: var(--muted); margin: 0 0 12px;
+  }
+  .drop {
+    border: 1.5px dashed var(--line);
+    border-radius: 8px;
+    padding: 18px 12px;
+    text-align: center;
+    color: var(--muted);
+    cursor: pointer;
+    transition: border-color .15s, background .15s;
+  }
+  .drop:hover, .drop.over { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 6%, transparent); }
+  .drop strong { color: var(--ink); }
+  .drop input { display: none; }
+  .files { list-style: none; margin: 12px 0 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+  .files li {
+    display: grid; grid-template-columns: 1fr auto; gap: 2px 8px; align-items: center;
+    padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px;
+  }
+  .files .name { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .files .meta { grid-column: 1 / -1; color: var(--muted); font-size: 12.5px; }
+  .files button.x {
+    border: 0; background: none; color: var(--muted); cursor: pointer; font-size: 16px; line-height: 1; padding: 2px 4px;
+  }
+  .badge {
+    display: inline-block; font-size: 11.5px; font-weight: 600; padding: 1px 7px; border-radius: 999px;
+    border: 1px solid currentColor; white-space: nowrap;
+  }
+  .badge.ok { color: var(--ok); }
+  .badge.warn { color: var(--warn); }
+  .badge.bad { color: var(--bad); }
+  .msg { margin: 10px 0 0; font-size: 13px; }
+  .msg.warn { color: var(--warn); }
+  .msg.bad { color: var(--bad); }
+  .msg.ok { color: var(--ok); }
+  .msg:empty { display: none; }
+  label { display: block; }
+  .row { display: flex; align-items: center; gap: 10px; }
+  .row + .row, .field + .field { margin-top: 12px; }
+  .field .head { display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 4px; }
+  .field .value { font-family: var(--mono); font-size: 12.5px; color: var(--muted); }
+  input[type=range] { width: 100%; accent-color: var(--accent); }
+  input[type=checkbox], input[type=radio] { accent-color: var(--accent); }
+  input[type=text], select, textarea {
+    width: 100%; font: inherit; color: inherit; background: var(--bg);
+    border: 1px solid var(--line); border-radius: 7px; padding: 7px 9px;
+  }
+  textarea { font-family: var(--mono); font-size: 13px; resize: vertical; min-height: 70px; }
+  input[type=text]:focus, select:focus, textarea:focus { outline: 2px solid var(--accent); outline-offset: -1px; }
+  .seg { display: inline-flex; border: 1px solid var(--line); border-radius: 7px; overflow: hidden; }
+  .seg label { padding: 4px 10px; cursor: pointer; font-size: 13px; }
+  .seg input { display: none; }
+  .seg label:has(input:checked) { background: var(--accent); color: var(--accent-ink); }
+  .hint { color: var(--muted); font-size: 12.5px; margin: 4px 0 0; }
+  button.primary, button.secondary {
+    font: inherit; font-weight: 600; border-radius: 8px; padding: 9px 14px; cursor: pointer; border: 1px solid transparent;
+  }
+  button.primary { background: var(--accent); color: var(--accent-ink); width: 100%; }
+  button.primary:disabled { opacity: .45; cursor: not-allowed; }
+  button.secondary { background: transparent; border-color: var(--line); color: var(--ink); padding: 4px 10px; font-weight: 500; font-size: 12.5px; }
+  .chips { font-family: var(--mono); font-size: 13px; word-break: break-all; }
+  main { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+  /* Side-by-side layout: keep the preview in view while the settings column scrolls.
+     If the preview is taller than the window, it scrolls on its own. */
+  @media (min-width: 901px) {
+    main {
+      position: sticky; top: 20px;
+      max-height: calc(100vh - 40px); overflow-y: auto;
+      overscroll-behavior: contain;
+    }
+  }
+  .toolbar { display: flex; gap: 14px; flex-wrap: wrap; align-items: center; }
+  .toolbar .grow { flex: 1; min-width: 160px; }
+  .toolbar label.inline { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
+  .panes { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; }
+  .pane { min-width: 0; }
+  .pane h3 { font-size: 13px; margin: 0 0 8px; font-weight: 600; display: flex; justify-content: space-between; gap: 8px; }
+  .pane h3 span { color: var(--muted); font-weight: 400; }
+  .canvas-wrap { overflow-x: auto; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); }
+  canvas { display: block; }
+  .empty {
+    color: var(--muted); text-align: center; padding: 70px 20px;
+    border: 1px dashed var(--line); border-radius: var(--radius);
+  }
+  .pane-tools { display: flex; gap: 6px 18px; flex-wrap: wrap; align-items: center; margin: 0 0 8px; font-size: 13px; }
+  .pane-tools label.inline { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; cursor: pointer; }
+  .legend { display: flex; gap: 6px 16px; color: var(--muted); font-size: 12.5px; flex-wrap: wrap; align-items: center; margin: 0 0 8px; }
+  .legend .key {
+    display: inline-block; padding: 1px 8px; border-radius: 4px; font-weight: 600; margin-right: 4px;
+  }
+  .legend .key.squeezed { background: var(--squeeze-fill); color: var(--warn); }
+  .legend .key.overflow { background: var(--overflow-fill); color: var(--bad); }
+  .results { list-style: none; padding: 0; margin: 10px 0 0; font-size: 13px; }
+  .results li { padding: 6px 0; border-top: 1px solid var(--line); }
+  .results .sample { font-size: 22px; line-height: 1.3; white-space: pre; overflow: hidden; text-overflow: ellipsis; }
+  .results .note { color: var(--muted); font-size: 12px; }
+  .bars-table { border-collapse: collapse; width: 100%; margin: 12px 0 4px; font-size: 13px; }
+  .bars-table th { text-align: left; font-weight: 600; color: var(--muted); font-size: 12px; padding: 0 0 4px; }
+  .bars-table td { padding: 3px 0; border-top: 1px solid var(--line); }
+  .bars-table td.g { font-family: var(--mono); font-size: 15px; width: 32px; }
+  .bars-table td.na { color: var(--muted); }
+  .bars-table label { display: inline-flex; align-items: center; gap: 5px; cursor: pointer; }
+  footer { color: var(--muted); font-size: 12.5px; padding: 0 24px 30px; }
+  details summary { cursor: pointer; color: var(--muted); }
+  details p { margin: 8px 0; }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Monofy</h1>
+  <p>Make a monospaced version of an OFL font. Everything runs in your browser; your files never leave your computer.</p>
+  <span class="spacer"></span>
+  <a href="https://github.com/sursly/monofy" target="_blank" rel="noopener">Source</a>
+</header>
+
+<div class="layout">
+  <aside>
+    <section class="card" id="card-fonts">
+      <h2>1 · Fonts</h2>
+      <label class="drop" id="drop">
+        <input type="file" id="file-input" multiple accept=".otf,.ttf,.txt,font/otf,font/ttf,text/plain">
+        <strong>Drop font files here</strong> or click to choose.<br>
+        Static .otf / .ttf files from one family, plus its OFL.txt.
+      </label>
+      <ul class="files" id="file-list"></ul>
+      <p class="msg" id="license-msg"></p>
+    </section>
+
+    <section class="card" id="card-width">
+      <h2>2 · Cell width</h2>
+      <div class="field">
+        <div class="head">
+          <label for="cell">Width of every glyph</label>
+          <span class="value" id="cell-value">–</span>
+        </div>
+        <input type="range" id="cell" min="40" max="80" step="0.5" value="60">
+        <div class="row" style="justify-content: space-between">
+          <p class="hint" id="cell-hint">Percent of the em. Default is the font's average width.</p>
+          <button class="secondary" id="cell-reset" type="button">Reset</button>
+        </div>
+      </div>
+      <div class="field">
+        <div class="head"><span>Center glyphs by</span></div>
+        <div class="seg" role="radiogroup">
+          <label title="Keep the designer's left/right spacing ratio"><input type="radio" name="center" value="advance" checked>Advance width</label>
+          <label title="Center the visible outline"><input type="radio" name="center" value="ink">Outline</label>
+        </div>
+      </div>
+      <div class="field">
+        <label class="row"><input type="checkbox" id="squeeze" checked> Squeeze glyphs wider than the cell</label>
+        <p class="hint">Fixes overlap for wide letters such as m, w, M, W and @.</p>
+      </div>
+      <div class="field" id="weight-field">
+        <div class="head">
+          <label for="weight">Restore stroke weight</label>
+          <span class="value" id="weight-value">75%</span>
+        </div>
+        <input type="range" id="weight" min="0" max="100" step="5" value="75">
+        <p class="hint">Squeezing thins strokes. This gives each stroke back part of the thickness it lost: 0% is a plain squeeze, 100% matches the original stroke widths. Full weight makes letters like m look dark, because they fit more strokes into one cell.</p>
+      </div>
+      <div class="field" id="margin-field">
+        <div class="head">
+          <label for="margin">Squeeze margin</label>
+          <span class="value" id="margin-value">6%</span>
+        </div>
+        <input type="range" id="margin" min="0" max="20" step="1" value="6">
+      </div>
+      <div class="field">
+        <label class="row"><input type="checkbox" id="ligatures" checked> Remove ligatures (fi, fl, …)</label>
+        <p class="hint">A ligature would squash two letters into one cell and break the grid.</p>
+      </div>
+      <div class="field" id="report" hidden>
+        <p class="hint" id="report-squeezed"></p>
+        <p class="hint" id="report-overflow"></p>
+      </div>
+    </section>
+
+    <section class="card" id="card-bars">
+      <h2>3 · Serif bars</h2>
+      <label class="row"><input type="checkbox" id="bars-on" checked> Add bars to narrow letters</label>
+      <p class="hint">Fills the empty space around i, j, l, r, I and 1 with flat bars. Their thickness comes from the font's own crossbars (t and H). Letters that already have a serif in that spot are left alone.</p>
+      <div id="bars-options">
+        <table class="bars-table">
+          <thead><tr><th></th><th>Top</th><th>Bottom</th></tr></thead>
+          <tbody>
+            <tr><td class="g">I</td><td><label><input type="checkbox" data-glyph="I" data-pos="top" checked> bar</label></td><td><label><input type="checkbox" data-glyph="I" data-pos="bottom" checked> bar</label></td></tr>
+            <tr><td class="g">i</td><td><label><input type="checkbox" data-glyph="i" data-pos="top" checked> flag</label></td><td><label><input type="checkbox" data-glyph="i" data-pos="bottom" checked> bar</label></td></tr>
+            <tr><td class="g">j</td><td><label><input type="checkbox" data-glyph="j" data-pos="top" checked> flag</label></td><td class="na">–</td></tr>
+            <tr><td class="g">l</td><td><label><input type="checkbox" data-glyph="l" data-pos="top" checked> flag</label></td><td><label><input type="checkbox" data-glyph="l" data-pos="bottom" checked> bar</label></td></tr>
+            <tr><td class="g">r</td><td><label><input type="checkbox" data-glyph="r" data-pos="top" checked> flag</label></td><td><label><input type="checkbox" data-glyph="r" data-pos="bottom" checked> short bar</label></td></tr>
+            <tr><td class="g">1</td><td class="na">–</td><td><label><input type="checkbox" data-glyph="1" data-pos="bottom" checked> bar</label></td></tr>
+          </tbody>
+        </table>
+        <p class="hint">Accented forms (í, ĵ, ŕ, Í …) get the same bars.</p>
+        <div class="field">
+          <div class="head"><label for="bar-length">Bar width</label><span class="value" id="bar-length-value">72%</span></div>
+          <input type="range" id="bar-length" min="40" max="92" step="1" value="72">
+        </div>
+        <div class="field">
+          <div class="head"><label for="bar-flag">Flag length</label><span class="value" id="bar-flag-value">28%</span></div>
+          <input type="range" id="bar-flag" min="10" max="45" step="1" value="28">
+        </div>
+        <div class="field">
+          <div class="head"><label for="bar-stub">Short bar (r)</label><span class="value" id="bar-stub-value">22%</span></div>
+          <input type="range" id="bar-stub" min="8" max="40" step="1" value="22">
+        </div>
+        <div class="field">
+          <div class="head"><label for="bar-thickness">Thickness</label><span class="value" id="bar-thickness-value">100%</span></div>
+          <input type="range" id="bar-thickness" min="50" max="160" step="5" value="100">
+          <p class="hint" id="bar-thickness-hint">Widths and lengths are a share of the cell. 100% thickness matches the font's crossbars.</p>
+        </div>
+        <p class="hint" id="bars-report"></p>
+      </div>
+    </section>
+
+    <section class="card" id="card-export">
+      <h2>4 · Export</h2>
+      <div class="field">
+        <div class="head"><label for="family-name">New family name</label></div>
+        <input type="text" id="family-name" autocomplete="off" spellcheck="false" placeholder="Family Mono">
+        <p class="msg" id="name-msg"></p>
+      </div>
+      <div class="field">
+        <button class="primary" id="export" type="button" disabled>Download .zip</button>
+        <p class="msg" id="export-msg"></p>
+      </div>
+      <ul class="results" id="results"></ul>
+    </section>
+
+    <section class="card">
+      <details>
+        <summary>What this does to the font</summary>
+        <p>Every glyph gets the same advance width and is centered in its cell. Narrow letters can get flat serif bars, merged into the outline. Zero-width combining marks stay zero-width. Kerning is removed (it would break the grid), as are ligatures if you leave that box checked.</p>
+        <p>The output is OpenType with CFF outlines (.otf). TrueType hinting and GPOS features such as mark positioning are not kept. Other OpenType substitution features (small caps, figures, stylistic sets) are kept when possible.</p>
+        <p>The family is renamed, the original copyright notice is kept and a derivative note is added, and the zip includes OFL.txt as the license requires.</p>
+      </details>
+    </section>
+  </aside>
+
+  <main>
+    <section class="card">
+      <div class="toolbar">
+        <label class="grow">
+          <textarea id="sample" rows="3" spellcheck="false"></textarea>
+        </label>
+      </div>
+      <div class="toolbar" style="margin-top: 10px">
+        <label class="inline">Style <select id="style-select"></select></label>
+        <label class="inline">Size <input type="range" id="size" min="16" max="160" value="56" style="width: 140px"></label>
+      </div>
+    </section>
+
+    <div class="empty" id="empty">Add a font to see the preview.</div>
+
+    <div class="panes" id="panes" hidden>
+      <section class="pane">
+        <h3>Original <span id="orig-label"></span></h3>
+        <div class="canvas-wrap"><canvas id="canvas-orig"></canvas></div>
+      </section>
+      <section class="pane">
+        <h3>Monospaced <span id="mono-label"></span></h3>
+        <div class="pane-tools">
+          <label class="inline" title="Show the cell boundaries"><input type="checkbox" id="grid"> Show cell grid</label>
+          <label class="inline" title="Tint cells whose glyph was squeezed or sticks out of its cell"><input type="checkbox" id="highlight"> Highlight problem glyphs</label>
+        </div>
+        <p class="legend" id="legend">
+          <span><span class="key squeezed">Squeezed</span>narrowed to fit its cell</span>
+          <span><span class="key overflow">Overflows</span>sticks out into the next cell</span>
+        </p>
+        <div class="canvas-wrap"><canvas id="canvas-mono"></canvas></div>
+      </section>
+    </div>
+  </main>
+</div>
+
+<footer>
+  Monofy is MIT-licensed. Only use it on fonts released under the SIL Open Font License, and respect any Reserved Font Names.
+</footer>
+
+<script src="https://cdn.jsdelivr.net/npm/opentype.js@2.0.1/dist/opentype.min.js"
+        integrity="sha384-ngAaTCSX8HtQ09Xj+OhVBhyb0FVWwNOfiS0sdnNke570r+2PW6FNe8I1w4bT2Qh5"
+        crossorigin="anonymous"></script>
+<script src="https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js"
+        integrity="sha384-+mbV2IY1Zk/X1p/nWllGySJSUN8uMs+gUAN10Or95UBH0fpj6GfKgPmgC5EXieXG"
+        crossorigin="anonymous"></script>
+<script src="https://cdn.jsdelivr.net/npm/paper@0.17.0/dist/paper-core.min.js"
+        integrity="sha384-gEmegBKRT6L+DIqjFe+6tIxhQ7JBbgggu3FMFb3mCDohcT6VmOXNW41bs+JB/Tv/"
+        crossorigin="anonymous"></script>
+<script src="ofl-text.js"></script>
+<script src="core.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
