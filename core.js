@@ -1,21 +1,21 @@
 /*
- * Monospacer core: font inspection, license checks, glyph transforms, export.
+ * Monofy core: font inspection, license checks, glyph transforms, export.
  * No DOM access here, so the same file runs in the browser and in Node tests.
  *
- * Browser: loaded after opentype.js, exposes window.Monospacer.
- * Node:    const Monospacer = require('./core.js')(require('opentype.js'), paper);
+ * Browser: loaded after opentype.js, exposes window.Monofy.
+ * Node:    const Monofy = require('./core.js')(require('opentype.js'), paper);
  *          (paper.js is optional; without it serif bars are skipped)
  */
 (function (root, factory) {
   if (typeof module === 'object' && module.exports) {
     module.exports = factory;
   } else {
-    root.Monospacer = factory(root.opentype, root.paper);
+    root.Monofy = factory(root.opentype, root.paper);
   }
 }(typeof self !== 'undefined' ? self : this, function (opentype, paperLib) {
   'use strict';
 
-  const TOOL_NAME = 'Monospacer';
+  const TOOL_NAME = 'Monofy';
   const PLATFORMS = ['windows', 'macintosh', 'unicode'];
 
   // ---------------------------------------------------------------------------

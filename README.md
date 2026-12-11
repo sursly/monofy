@@ -1,4 +1,4 @@
-# Monospacer
+# Monofy
 
 Make a monospaced version of a proportional font released under the [SIL Open Font License](https://openfontlicense.org), right in the browser. Nothing is uploaded anywhere: the fonts are read, changed and zipped on your own computer.
 

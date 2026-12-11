@@ -1,4 +1,4 @@
-# Monospacer — project brief
+# Monofy — project brief
 
 A browser-based tool that turns proportional OFL fonts into monospaced ones. Everything runs client-side in a single HTML page, hosted on GitHub Pages.
 

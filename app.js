@@ -1,8 +1,8 @@
-/* Monospacer UI. Font logic lives in core.js (window.Monospacer). */
+/* Monofy UI. Font logic lives in core.js (window.Monofy). */
 (function () {
   'use strict';
 
-  const M = window.Monospacer;
+  const M = window.Monofy;
   const $ = (id) => document.getElementById(id);
 
   const DEFAULT_SAMPLE = [
@@ -567,7 +567,7 @@
       if (r.notes.length) li.append(el('div', 'note', r.notes.join(' ')));
       results.append(li);
       try {
-        const family = `MonospacerCheck-${r.postScriptName}-${Date.now()}`;
+        const family = `MonofyCheck-${r.postScriptName}-${Date.now()}`;
         const face = new FontFace(family, r.buffer.slice(0));
         await face.load();
         document.fonts.add(face);
@@ -637,8 +637,8 @@
     refresh();
   }
 
-  // Small hook for automated tests: window.monospacerApp.addFiles([File, ...])
-  window.monospacerApp = { addFiles, state };
+  // Small hook for automated tests: window.monofyApp.addFiles([File, ...])
+  window.monofyApp = { addFiles, state };
 
   init();
 }());
