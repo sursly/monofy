@@ -100,11 +100,44 @@
     return [...set.values()];
   }
 
+  /** Average glyph width of each usable font, as a % of its em. */
+  function avgPcts() {
+    return usableFonts().map((f) => (f.entry.avgWidth / f.entry.unitsPerEm) * 100);
+  }
+
+  /**
+   * Slider range, based on the fonts loaded: condensed fonts (Imbue averages ~33%) need
+   * much narrower cells than wide ones (Arimo ~53%), so a fixed range fits neither.
+   */
+  function cellRange() {
+    const avgs = avgPcts();
+    if (!avgs.length) return { min: 40, max: 80 };
+    return {
+      min: clamp(Math.floor(Math.min(...avgs) * 0.6), 10, 60),
+      max: clamp(Math.ceil(Math.max(...avgs) * 1.6), 50, 120),
+    };
+  }
+
+  /** Default cell: the fonts' average glyph width. */
   function defaultCellPct() {
+    const avgs = avgPcts();
+    if (!avgs.length) return state.cellPct;
+    return Math.round((avgs.reduce((a, b) => a + b, 0) / avgs.length) * 2) / 2;
+  }
+
+  /**
+   * Narrowest cell where n fits without squeezing, in the style shown. Condensed fonts often
+   * have an n wider than their average glyph, and squeezing the most common letters shows.
+   */
+  function nFitPct() {
     const fonts = usableFonts();
-    if (!fonts.length) return state.cellPct;
-    const avg = fonts.reduce((s, f) => s + f.entry.avgWidth / f.entry.unitsPerEm, 0) / fonts.length;
-    return clamp(Math.round(avg * 200) / 2, 40, 80);
+    const f = fonts[state.styleIndex] || fonts[0];
+    if (!f) return null;
+    const g = f.entry.font.charToGlyph('n');
+    const bb = g && g.index ? M.bboxOf(g.path.commands) : null;
+    if (!bb) return null;
+    const room = 1 - Number($('margin').value) / 100;
+    return Math.ceil(((bb.xMax - bb.xMin) / f.entry.unitsPerEm / room) * 200) / 2;
   }
 
   /** "<Family> Mono", using the family most of the usable files belong to. */
@@ -225,13 +258,19 @@
   function renderWidth() {
     const fonts = usableFonts();
     const slider = $('cell');
+    const range = cellRange();
+    state.cellPct = clamp(state.cellPct, range.min, range.max);
+    slider.min = range.min;
+    slider.max = range.max;
     slider.value = state.cellPct;
     const upms = [...new Set(fonts.map((f) => f.entry.unitsPerEm))];
     const units = upms.map((u) => `${Math.round(state.cellPct / 100 * u)} units`).join(' / ');
     $('cell-value').textContent = `${fmtPct(state.cellPct)}${units ? ` · ${units}` : ''}`;
     if (fonts.length) {
       const avg = defaultCellPct();
-      $('cell-hint').textContent = `Percent of the em. The average width of ${fonts.length > 1 ? 'these fonts' : 'this font'} is ${fmtPct(avg)}.`;
+      const nFit = nFitPct();
+      $('cell-hint').textContent = `Percent of the em. The average width of ${fonts.length > 1 ? 'these fonts' : 'this font'} is ${fmtPct(avg)}.`
+        + (nFit && $('squeeze').checked && state.cellPct < nFit ? ` Below ${fmtPct(nFit)}, n is squeezed too.` : '');
     }
     $('margin-value').textContent = `${$('margin').value}%`;
     $('margin-field').hidden = !$('squeeze').checked;
@@ -624,7 +663,10 @@
       schedulePreview();
     });
     for (const id of ['squeeze', 'weight', 'margin', 'ligatures', 'bars-on', 'bar-length', 'bar-flag', 'bar-stub', 'bar-thickness']) {
-      $(id).addEventListener('input', () => { renderWidth(); schedulePreview(); });
+      $(id).addEventListener('input', () => {
+        renderWidth();
+        schedulePreview();
+      });
     }
     document.querySelectorAll('input[name=center]').forEach((r) => r.addEventListener('change', schedulePreview));
     document.querySelectorAll('#card-bars input[data-glyph]').forEach((cb) => cb.addEventListener('change', schedulePreview));
